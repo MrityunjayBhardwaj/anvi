@@ -93,6 +93,11 @@ function radiusOf(rec) {
   return files;
 }
 
+// Whether the guard judges a write to this package file at all: a script under the design root that
+// the design does not exclude (tests are excluded on stave). One predicate, so a report reading what
+// the guard enforced (live-test, #790) skips the same files the guard skips.
+const scopeChecked = (rel, design, S = require('./structure-graph.js')) => S.inCorpus(rel, design) && CODE.test(rel) && !DECL.test(rel);
+
 // One line of size, printed on every refusal and report (§7.4a rule 16).
 function sizeLine(rec) {
   const all = radiusOf(rec);
@@ -194,7 +199,7 @@ function evaluate(payload, deps) {
   if (nowId !== rec.designId || nowJobs !== rec.jobsHash) return { decision: 'notice', kind: 'ws-stale', why: 'stale',
     text: `write scope: NOT MEASURED — the design changed since this task was placed (design ${rec.designId} → ${nowId}, jobs ${rec.jobsHash} → ${nowJobs}), ` +
       `so the radius may be wrong either way; writes are not scope-checked until the task is placed again:\n  node ${SCRIPT} --place … (the same task)` };
-  if (!S.inCorpus(rel, design) || !CODE.test(rel) || DECL.test(rel)) return { decision: 'notice', kind: 'ws-corpus', why: 'outside the corpus',
+  if (!scopeChecked(rel, design, S)) return { decision: 'notice', kind: 'ws-corpus', why: 'outside the corpus',
     text: `write scope: ${rel} is outside the ledger's corpus (not a script under the design root), so it is not scope-checked; jobs are read from scripts only.` };
 
   const root = design.root ? String(design.root).replace(/\/+$/, '') + '/' : '';
@@ -216,7 +221,7 @@ function readEvents(stateDir, sid) {
   catch { return []; }
 }
 
-module.exports = { evaluate, radiusOf, sizeLine, radiusText, refusalText, recordPath, eventsPath, scopeDir, safeId, jobsHash, recordEvent, readEvents, SCRIPT };
+module.exports = { evaluate, radiusOf, scopeChecked, sizeLine, radiusText, refusalText, recordPath, eventsPath, scopeDir, safeId, jobsHash, recordEvent, readEvents, SCRIPT };
 
 if (require.main === module) {
   // What this run costs, one row per run (#527). A missing meter costs the measurement, never the hook.

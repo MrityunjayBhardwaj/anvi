@@ -161,6 +161,31 @@ console.log('\nA RADIUS IN TWO UNITS IS NEVER SET SIDE BY SIDE (#785)');
   ok(mixed.code === same.code, `and it changes no verdict (exit ${mixed.code} vs ${same.code})`);
 }
 
+console.log('\nthe radius a declared replay ran under equals the ledger\'s, or it is flagged (#790)');
+{
+  const D = o => rep({ radiusKind: 'declared', beyondLedger: [], ...o });
+  const homeBefore = [rep(), rep({ filesRead: 12 }), rep({ filesRead: 11 })];
+  const equal = runJ(report('d0', { t1: { replays: [D(), D({ filesRead: 12 }), D({ filesRead: 11 })] } }), report('d1', { t1: { replays: [D(), D({ filesRead: 12 }), D({ filesRead: 11 })] } }), ruled(5));
+  ok(/radius {6}after: 3 of 3 declared replay\(s\) ran under the ledger's radius unwidened · 0 widened past it/.test(task(equal.out, 't1')), 'every declared replay at the ledger\'s radius: said, zero included');
+  ok(equal.code === 0 && !/RADIUS ≠ LEDGER: {3}t1/.test(equal.out), `and nothing is flagged for it (exit ${equal.code})`);
+  const wide = runJ(report('d0', { t1: { replays: [D(), D({ filesRead: 12 }), D({ filesRead: 11 })] } }),
+    report('d1', { t1: { replays: [D({ beyondLedger: ['src/engine/soundPreload.ts'], widenings: 1, radiusSize: 5 }), D({ filesRead: 12 }), D({ filesRead: 11 })] } }), ruled(5));
+  ok(wide.code === 1 && /RADIUS ≠ LEDGER: {3}t1/.test(wide.out), `a widening past the ledger's radius is a flag (exit ${wide.code})`);
+  ok(/1 widened past it \(src\/engine\/soundPreload\.ts\)/.test(task(wide.out, 't1')) && /REOPEN THE RULING: no task/.test(wide.out) && /REOPEN THE GUARD: {2}no task/.test(wide.out),
+     'naming the file, and under its own heading — neither the ruling nor the guard is chosen for the person');
+  const undecl = runJ(report('d0', { t1: { replays: homeBefore } }), report('d1', { t1: { replays: homeBefore } }), ruled(5));
+  ok(/3 undeclared: the home is the radius, not the ledger's — equality NOT MEASURED/.test(task(undecl.out, 't1')), 'an undeclared replay\'s radius is never read as equal to the ledger\'s');
+  const unread = runJ(report('d0', { t1: { replays: homeBefore } }), report('d1', { t1: { replays: [D({ beyondLedger: null }), D(), D()] } }), ruled(5));
+  ok(/1 declared replay\(s\) without a reading \(NOT MEASURED — not equal\)/.test(task(unread.out, 't1')), 'a declared replay with no reading is counted apart, never as equal');
+  const mix = runJ(report('d0', { t1: { replays: homeBefore.map(r => ({ ...r, radiusSize: 86 })) } }), report('d1', { t1: { replays: [D({ radiusSize: 5, widenings: 2 }), D({ radiusSize: 7, widenings: 2 }), D({ radiusSize: 10, widenings: 5 })] } }), ruled(5));
+  ok(/radius NOT COMPARABLE \(before ran under the home, after under the radius the guard enforced\), widenings 0 → 2–5/.test(task(mix.out, 't1')) && !/86 →/.test(mix.out),
+     'a home radius and an enforced radius are never set side by side; the widenings still print');
+  const same = runJ(report('d0', { t1: { replays: [D({ radiusSize: 5 }), D({ radiusSize: 5 }), D({ radiusSize: 5 })] } }), report('d1', { t1: { replays: [D({ radiusSize: 5 }), D({ radiusSize: 7 }), D({ radiusSize: 5 })] } }), ruled(5));
+  ok(/radius 5 → 5–7/.test(task(same.out, 't1')), 'two enforced radii are compared');
+  const bad = runJ(report('d0', { t1: { replays: homeBefore } }), report('d1', { t1: { replays: [rep({ radiusKind: 'guess' }), rep(), rep()] } }), ruled(5));
+  ok(bad.code === 2 && /"radiusKind" must be home or declared/.test(bad.out), `an unknown radius kind is NOT MEASURED (exit ${bad.code})`);
+}
+
 try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* best effort */ }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

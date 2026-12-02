@@ -31,6 +31,13 @@
 //          effect never yields "no change".
 //   Refusals are counted and their outcomes printed, never summed into cost (rule 4). Edits outside
 //   the radius print beside the radius size and the widening count (rule 16).
+//   5. The radius equals the ledger's (rule 3; #790). A declared replay runs under the radius the
+//      write-scope guard drew from the ledger; every file its widenings added that the guard checks
+//      is a difference the ledger did not predict. Either the ledger missed a file the task needed
+//      (the ruling) or the agent widened past its task (the guard): a person reads which, so it is a
+//      flag of its own, never an improvement. An undeclared replay's radius is the home's
+//      components, not a ledger radius: equality is NOT MEASURED for it, said every time. The radius
+//      size is compared only between replays run under the same kind of radius.
 //
 // THE REPORT IT READS (one per design; the live-test runner, #711, writes it):
 //   { "designId": "<id>", "date": "<ISO>", "tasks": { "<task>": { "home": ["<component>", …],
@@ -38,7 +45,9 @@
 //                      "filesRead": n, "filesEdited": n, "componentsTouched": n, "attempts": n,
 //                      "outsideRadius": n, "radiusSize": n, "widenings": n,
 //                      "refusals": [ { "outcome": "reuse" | "rewrite" | "abandon" } ],
-//                      "guardAdded": [ "<violation key>", … ] | null }, … ] } } }   (optional; null = not measured)
+//                      "guardAdded": [ "<violation key>", … ] | null,      (optional; null = not measured)
+//                      "radiusKind": "home" | "declared",                   (optional; absent = home)
+//                      "beyondLedger": [ "<file>", … ] | null }, … ] } } }  (declared: files widened past the ledger's radius)
 // The two reports must hold the same tasks: the task set is fixed. A missing task, a replay
 // missing a field, or fewer than two replays is NOT MEASURED for that task, never a pass.
 //
@@ -46,8 +55,8 @@
 //   node scripts/live-judge.js --before <report.json> --after <report.json> [--ruling <label>]
 //        (--project <name> | --settings <file>) [--json <out.json>]
 //
-// Exit: 0 every task judged, nothing flagged · 1 a flag: a ruling or the guard to reopen (a person
-//       acts on it) · 2 NOT MEASURED (bad arguments or input, a task missing from either report or
+// Exit: 0 every task judged, nothing flagged · 1 a flag: a ruling or the guard to reopen, or a
+//       radius the ledger did not predict (a person acts on it) · 2 NOT MEASURED (bad arguments or input, a task missing from either report or
 //       not judgeable) · 3 nothing flagged, but at least one verdict was underpowered — "could not
 //       tell" never prints as "fine".
 'use strict';
@@ -59,6 +68,9 @@ const PS = require('./project-settings.js');
 const COST = ['filesRead', 'filesEdited', 'componentsTouched', 'attempts', 'outsideRadius'];
 const NUMERIC = ['inHome', 'outOfHome', ...COST, 'radiusSize', 'widenings'];
 const OUTCOMES = new Set(['reuse', 'rewrite', 'abandon']);
+const KINDS = new Set(['home', 'declared']);
+const kindOf = r => r.radiusKind || 'home';
+const kindsOf = rs => [...new Set(rs.map(kindOf))].sort().join('+');
 const MIN_REPLAYS = 2;
 
 const range = xs => ({ min: Math.min(...xs), max: Math.max(...xs) });
@@ -74,6 +86,9 @@ function replayProblem(r, i) {
   if (bad) return `replay ${i + 1}: a refusal's outcome must be reuse, rewrite or abandon, got ${JSON.stringify(bad && bad.outcome)}`;
   if (r.guardAdded != null && !(Array.isArray(r.guardAdded) && r.guardAdded.every(k => typeof k === 'string')))
     return `replay ${i + 1}: "guardAdded" must be a list of violation keys, or null when not measured, got ${JSON.stringify(r.guardAdded)}`;
+  if (r.radiusKind !== undefined && !KINDS.has(r.radiusKind)) return `replay ${i + 1}: "radiusKind" must be home or declared, got ${JSON.stringify(r.radiusKind)}`;
+  if (r.beyondLedger != null && !(Array.isArray(r.beyondLedger) && r.beyondLedger.every(k => typeof k === 'string')))
+    return `replay ${i + 1}: "beyondLedger" must be a list of files, or null when not measured, got ${JSON.stringify(r.beyondLedger)}`;
   return null;
 }
 function taskProblem(t, side) {
@@ -95,7 +110,7 @@ function compare(b, a, effect, n) {
   return { verdict: 'underpowered', why: `the spreads overlap${effect == null ? ' and the smallest effect is not ruled' : ''}`, B, A };
 }
 
-function judgeTask(name, before, after, effect, radiusComparable = true) {
+function judgeTask(name, before, after, effect, unitsMatch = true) {
   const out = { task: name, flags: [], lines: [], verdicts: {} };
   const pb = taskProblem(before, 'before'), pa = taskProblem(after, 'after');
   if (pb || pa) { out.notMeasured = [pb, pa].filter(Boolean).join('; '); return out; }
@@ -142,6 +157,18 @@ function judgeTask(name, before, after, effect, radiusComparable = true) {
     out.flags.push({ reopen: 'guard', why: 'NEW WITH NO REFUSAL' });
     out.lines.push(`SPRAWL      ${unrefused.length} replay(s) landed a violation no refusal met (${unrefused.map(r => r.guardAdded.join('; ')).join(' | ')}) — a refusal that failed to fire, reopens the GUARD`);
   }
+  // 2c. The radius equals the ledger's (rule 3, #790). Said every time, zero included.
+  const declared = ra.filter(r => kindOf(r) === 'declared');
+  const dRead = declared.filter(r => Array.isArray(r.beyondLedger)), wider = dRead.filter(r => r.beyondLedger.length);
+  const undeclared = ra.length - declared.length, dUnread = declared.length - dRead.length;
+  out.lines.push(`radius      after: ${dRead.length - wider.length} of ${dRead.length} declared replay(s) ran under the ledger's radius unwidened · ${wider.length} widened past it` +
+    (wider.length ? ` (${wider.map(r => r.beyondLedger.join(', ')).join(' | ')})` : '') +
+    (dUnread ? ` · ${dUnread} declared replay(s) without a reading (NOT MEASURED — not equal)` : '') +
+    (undeclared ? ` · ${undeclared} undeclared: the home is the radius, not the ledger's — equality NOT MEASURED` : ''));
+  if (wider.length) {
+    out.flags.push({ reopen: 'radius', why: 'RADIUS ≠ LEDGER' });
+    out.lines.push(`RADIUS      ${wider.length} declared replay(s) widened past the radius the ledger drew: the ledger missed a file the task needed (the ruling), or the agent widened past its task (the guard) — a person reads which; never an improvement`);
+  }
   if (misA) return out;                         // cost is read only among placed tasks
 
   // 3. Principled cost only against principled cost.
@@ -150,11 +177,15 @@ function judgeTask(name, before, after, effect, radiusComparable = true) {
     out.lines.push(`BASELINE    misplaced before (${misB} of ${rb.length} replays), placed now: the first placed measurement — compared to nothing`);
     return out;
   }
-  // 4. Cost, range against range.
+  // 4. Cost, range against range. The radius size is compared only in one unit and under one kind
+  // of radius: a home's components and a radius the guard enforced are different populations.
+  const kb = kindsOf(rb), ka = kindsOf(ra);
+  const radiusNote = !unitsMatch ? 'NOT COMPARABLE (the two reports size it in different units)'
+    : kb !== ka ? `NOT COMPARABLE (before ran under ${kb === 'home' ? 'the home' : kb}, after under ${ka === 'declared' ? 'the radius the guard enforced' : ka})` : null;
   for (const k of COST) {
     const c = compare(rb.map(r => r[k]), ra.map(r => r[k]), effect, n);
     out.verdicts[k] = c.verdict;
-    const extra = k === 'outsideRadius' ? ` · radius ${radiusComparable ? `${fmt(range(rb.map(r => r.radiusSize)))} → ${fmt(range(ra.map(r => r.radiusSize)))}` : 'NOT COMPARABLE (the two reports size it in different units)'}, widenings ${fmt(range(rb.map(r => r.widenings)))} → ${fmt(range(ra.map(r => r.widenings)))}` : '';
+    const extra = k === 'outsideRadius' ? ` · radius ${radiusNote || `${fmt(range(rb.map(r => r.radiusSize)))} → ${fmt(range(ra.map(r => r.radiusSize)))}`}, widenings ${fmt(range(rb.map(r => r.widenings)))} → ${fmt(range(ra.map(r => r.widenings)))}` : '';
     out.lines.push(`${k.padEnd(18)} ${fmt(c.B)} → ${fmt(c.A)}   ${c.verdict === 'underpowered' ? `underpowered, ${n} replays` : c.verdict}${c.why ? ` (${c.why})` : ''}${extra}`);
     if (c.verdict === 'RISE') out.flags.push({ reopen: 'ruling', why: `${k} ROSE` });
   }
@@ -215,9 +246,11 @@ function main(argv) {
   const under = results.filter(r => !r.notMeasured && Object.values(r.verdicts).includes('underpowered'));
   const ruling = flagged.filter(r => r.flags.some(f => f.reopen === 'ruling')).map(r => r.task);
   const guard = flagged.filter(r => r.flags.some(f => f.reopen === 'guard')).map(r => r.task);
+  const radius = flagged.filter(r => r.flags.some(f => f.reopen === 'radius')).map(r => r.task);
   print(`\nTASKS ${results.length}: ${flagged.length} flagged · ${unread.length} NOT MEASURED · ${under.length} with an underpowered verdict · ${results.filter(r => r.baseline).length} baseline`);
   print(`REOPEN THE RULING: ${ruling.length ? ruling.join(', ') : 'no task'}`);
   print(`REOPEN THE GUARD:  ${guard.length ? guard.join(', ') : 'no task'}`);
+  print(`RADIUS ≠ LEDGER:   ${radius.length ? `${radius.join(', ')} — the ruling or the guard, a person reads which` : 'no task'}`);
   const code = flagged.length ? 1 : unread.length ? 2 : under.length ? 3 : 0;
   print(`VERDICT     ${['nothing flagged, every task judged', 'FLAGGED — a person acts on it', 'NOT MEASURED — a task could not be judged, so nothing is cleared', 'nothing flagged, but UNDERPOWERED — could not tell is not fine'][code]}`);
   if (args.json) fs.writeFileSync(args.json, JSON.stringify({ tool: 'live-judge.js', ruling: args.ruling || null, before: before.designId, after: after.designId,

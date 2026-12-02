@@ -250,8 +250,10 @@ function packageFiles(pkgDir, root) {
 //   norm      abs → the path compared (the guard's realNear); identity when absent
 //   of        rel → component | undefined (the design's componentOf), or null with no design
 //   root      the design root with its slash ('src/'), '' for none
-//   radius    { start: { components:Set, files:Set }, widenings: [{ at, components, files }] } | null
-//             (files as 'pkg:<rel>' or 'abs:<path>')
+//   radius    { start: { components:Set, files:Set }, widenings: [{ at, components, files }], judges? } | null
+//             (files as 'pkg:<rel>' or 'abs:<path>'); judges(rel) → false for a file the radius's
+//             enforcer never checks (the write-scope guard skips tests, #790): its edits are listed
+//             apart, as for a file in no component, never as inside or outside
 //   pkgFiles  package source files (packageFiles) — the population radius_size counts
 function taskColumns({ calls, locate, norm = x => x, of, root = '', radius, pkgFiles, pkgKnown = true }) {
   const by = (set, outcome) => calls.filter(c => set.has(c.tool) && (!outcome || c.outcome === outcome));
@@ -292,10 +294,13 @@ function taskColumns({ calls, locate, norm = x => x, of, root = '', radius, pkgF
       const { abs, rel, outside: out, unconfirmed: gone } = where(c);
       if (out || gone) continue;                          // outside the package, or unconfirmed: printed apart
       const r = radiusAt(c.at);
-      const named = (rel !== null && rel !== undefined && r.files.has(`pkg:${rel}`)) || r.files.has(`abs:${abs}`);
+      // A file the radius's enforcer never checks is apart even when a widening named it.
+      const unchecked = rel !== null && rel !== undefined && rel.startsWith(root) && radius.judges && !radius.judges(rel);
+      const named = !unchecked && ((rel !== null && rel !== undefined && r.files.has(`pkg:${rel}`)) || r.files.has(`abs:${abs}`));
       if (named) continue;
-      const k = rel === null || rel === undefined ? undefined : !rel.startsWith(root) ? 'outside the design root' : comp(rel);
-      if (k === undefined || k === 'outside the design root') {
+      const k = rel === null || rel === undefined ? undefined : !rel.startsWith(root) ? 'outside the design root'
+        : unchecked ? 'not checked by the radius\'s enforcer' : comp(rel);
+      if (k === undefined || k === 'outside the design root' || k === 'not checked by the radius\'s enforcer') {
         if (!seenUnjudged.has(abs)) { seenUnjudged.add(abs); unjudged.push({ file: rel || abs, at: c.at, component: k || 'in no component' }); }
         continue;
       }

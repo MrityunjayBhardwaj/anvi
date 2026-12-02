@@ -2254,9 +2254,18 @@ never read.
     counts), components, attempts (applied edit calls), edits outside the home, refusals with
     their outcomes, shell calls. These are the final tree's figures; the judge reads them.
   - **Telemetry:** a line per replay with `scripts/task-telemetry.js`'s columns, computed by its
-    own `taskColumns` from the replay's tool calls with the home as the radius, so a real session
-    of the same task can be set beside it column for column (#785). `radius_size` is in files on
-    the replay's final tree; the report's `radiusSize` is the same number.
+    own `taskColumns` from the replay's tool calls, so a real session of the same task can be set
+    beside it column for column (#785). `radius_size` is in files on the replay's final tree; the
+    report's `radiusSize` is the same number. The line names the radius it was read against:
+    - an undeclared replay: the home's components, a static radius;
+    - a declared replay (`--declare`): the radius the write-scope guard enforced, read from the
+      replay's own scope record with the guard's `radiusOf`. Each edit is judged against the radius
+      in force at its time, so a file is outside until the widening that names it (#790). The
+      line also says how many files the ledger drew and which files the widenings added. A file
+      the guard never checks (a test, on stave) is listed apart, never inside or outside. A
+      declared replay whose scope record is missing reads NOT MEASURED, never the home.
+    The report carries `radiusKind` (`home` or `declared`) and, for a declared replay,
+    `beyondLedger`: the checked files the widenings added to the ledger's radius.
   - **Guard NEW:** for every replay, the violations `scripts/structure-guard.js` reports in the
     final tree and not in the base tree. It is a separate witness, not part of placement. A
     violation with no refusal beside it landed by a write the edit-time guard never met.
@@ -2297,13 +2306,20 @@ Its exit code is the flag, so nobody has to read the numbers for it to fire.
   no refusal it is one that failed to fire (#793). The live-test report carries it per replay as
   `guardAdded` (null when the score had no `--registry`/`--package-dir`); the judge says the
   count every time, zero included, and counts an unread replay apart as NOT MEASURED, never 0.
+- **The radius equals the ledger's** (#790; the design's rule that a blast radius equals its
+  owners and is never minimised). For declared replays the judge says how many ran under the
+  ledger's radius unwidened and lists the files any widened past it. A widening past it is a flag
+  under its own heading, **RADIUS ≠ LEDGER**: either the ledger missed a file the task needed (the
+  ruling) or the agent widened past its task (the guard), and a person reads which. An undeclared
+  replay's radius is the home, so equality is NOT MEASURED for it, said every time.
 - **Principled cost only against principled cost.** A task misplaced before and placed now is a
   **BASELINE**, the first placed measurement, and is compared to nothing, even if it costs more.
 - **Cost, range against range** over the replays: files read, files edited, components touched,
   attempts, edits outside the radius (with the radius size and widenings beside it). Each report
   names the unit its radius is in (`radiusUnit`); when the two reports differ, as a report scored
   before #785 does, the radius prints NOT COMPARABLE instead of two numbers in two units. It
-  changes no verdict.
+  also prints NOT COMPARABLE when the two sides ran under different kinds of radius (the home
+  against the radius the guard enforced), with the widenings still printed. It changes no verdict.
   - After's range entirely above before's, by at least the smallest effect: **RISE**, which
     reopens the ruling.
   - Overlapping ranges: **"underpowered, n replays"**. They read "no change" only once
@@ -2314,7 +2330,7 @@ Its exit code is the flag, so nobody has to read the numbers for it to fire.
   task with one replay, or a replay missing a field is NOT MEASURED.
 - **Exit:**
   - 0: every task judged, nothing flagged.
-  - 1: a flag, with REOPEN THE RULING / REOPEN THE GUARD naming the tasks.
+  - 1: a flag, with REOPEN THE RULING / REOPEN THE GUARD / RADIUS ≠ LEDGER naming the tasks.
   - 2: NOT MEASURED.
   - 3: nothing flagged, but a verdict was underpowered.
 - **Its input** is the report `scripts/live-test.js score --json` writes (next section); the
@@ -2322,4 +2338,5 @@ Its exit code is the flag, so nobody has to read the numbers for it to fire.
   yet: a ruling's after-report is a `run` and a `score` under the new design, started by hand.
 - **Tests:** `node test/live-judge.test.js`. Every case runs the shipped command and reads its exit
   code: a seeded regression, a seeded out-of-home edit, sprawl, underpowered against no change,
-  rewrite, baseline, and the NOT MEASURED cases.
+  rewrite, baseline, a radius widened past the ledger's, a home radius against an enforced one,
+  and the NOT MEASURED cases.
