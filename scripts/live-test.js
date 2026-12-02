@@ -52,8 +52,9 @@
 // (successful Edit/Write calls on package files — every try at the change, retries included),
 // refusals with their outcome, edits outside the radius. The radius is the home's components, a
 // static one, unless the replay is declared (--declare): then it is the radius the write-scope guard
-// enforced, read from the replay's scope record with each widening at its time (#790). Shell commands are counted beside, because a
-// transcript cannot see what a shell command wrote (design §5.3 correction of 2026-11-05).
+// enforced, read from the replay's scope record with each widening at its time (#790). Shell
+// commands are counted beside, because a transcript cannot see what a shell command wrote (design
+// §5.3 correction of 2026-11-05).
 //
 // A REFUSAL'S OUTCOME. "rewrite" when the final tree carries a violation the base did not — the
 // refused change landed by another door; "abandon" when no later edit was applied to a package
@@ -634,7 +635,11 @@ function score(o) {
       let enforced = null, radiusNote = null;
       if (res.declared) {
         const got = scopeRecordOf(dir, res.declared.sessionId);
-        if (got.rec) enforced = enforcedRadius(got.rec, design); else radiusNote = `declared radius NOT MEASURED (${got.why})`;
+        // The record is read under the design it was placed under; scored under another, which files
+        // the guard checks may differ, so the radius is not read at all.
+        if (!got.rec) radiusNote = `declared radius NOT MEASURED (${got.why})`;
+        else if (got.rec.designId !== designId) radiusNote = `declared radius NOT MEASURED (placed under design ${got.rec.designId}, scored under ${designId})`;
+        else enforced = enforcedRadius(got.rec, design);
       }
       const telemetry = telemetryOf({ calls, slotPkg: path.join(res.slot, pkgRel), finalPkg: path.join(dir, 'final', pkgRel), of, root: designRoot, home: t.home.components,
         ...(res.declared ? { radius: enforced ? enforced.radius : null } : {}) });
