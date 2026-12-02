@@ -50,8 +50,9 @@
 // THE PRINCIPLED COST, among placed replays only: files read (distinct files Read inside the copy),
 // files edited (changed on disk; edited by a tool beside it), components touched, attempts
 // (successful Edit/Write calls on package files — every try at the change, retries included),
-// refusals with their outcome, edits outside the radius (the radius is the home's components, a
-// static radius: no widenings happen in a replay). Shell commands are counted beside, because a
+// refusals with their outcome, edits outside the radius. The radius is the home's components, a
+// static one, unless the replay is declared (--declare): then it is the radius the write-scope guard
+// enforced, read from the replay's scope record with each widening at its time (#790). Shell commands are counted beside, because a
 // transcript cannot see what a shell command wrote (design §5.3 correction of 2026-11-05).
 //
 // A REFUSAL'S OUTCOME. "rewrite" when the final tree carries a violation the base did not — the
@@ -78,11 +79,12 @@ const crypto = require('crypto');
 const { spawnSync, spawn } = require('child_process');
 
 const TT = require('./task-telemetry.js');
+const WS = require('../hooks/write-scope-guard.js');
 const SV = require('./signature-vectors.js');
 
 const METRICS = ['filesRead', 'filesEdited', 'componentsTouched', 'attempts', 'outsideRadius', 'refusalCount', 'shellCalls'];
 const RADIUS_UNIT = 'files at the end of the task (task-telemetry radius_size)';
-const JUDGE_FIELDS = ['inHome', 'outOfHome', 'filesRead', 'filesEdited', 'componentsTouched', 'attempts', 'outsideRadius', 'radiusSize', 'widenings'];
+const JUDGE_FIELDS = ['inHome', 'outOfHome', 'filesRead', 'filesEdited', 'componentsTouched', 'attempts', 'outsideRadius', 'radiusSize', 'widenings', 'radiusKind', 'beyondLedger'];
 
 // ── small helpers ───────────────────────────────────────────────────────────────────────────
 function args(argv) {
@@ -467,17 +469,46 @@ function injectionReading(files, comp) {
 //   features   jobFeatures(design)
 //   pkgRoot    absolute package dir in the slot (to read the transcript's paths)
 //   newViolation  true when the final tree carries a violation the base did not
-// A replay's task-telemetry columns, by task-telemetry's own taskColumns, with the home as the
-// radius (#785). The transcript names files in the slot; the radius is sized in the replay's final
-// tree, because radius_size is "at the end of the task" and task-telemetry counts it on the tree in
-// front of it (a test the replay added is in the radius).
-function telemetryOf({ calls, slotPkg, finalPkg, of, root, home }) {
-  return TT.taskColumns({ calls, of, root, pkgFiles: TT.packageFiles(finalPkg, root),
-    locate: abs => abs.startsWith(slotPkg + path.sep) ? { rel: path.relative(slotPkg, abs).split(path.sep).join('/') } : { outside: true },
-    radius: { start: { components: new Set(home), files: new Set() }, widenings: [] } });
+// The radius the write-scope guard enforced on a declared replay (#790), from the replay's own scope
+// record: the files the ledger drew at placement, then each widening at its own time. Both sets come
+// from the guard's own radiusOf, so they are the files it refused against, not a second reading of
+// the record. `ledger` is the placement's radius (what the ledger predicts), `beyond` the files the
+// widenings added to it.
+// A file the guard never checks (a test, on stave) is neither inside nor outside what it enforced:
+// its edits are listed apart, and a widening that names one is printed apart from the widenings that
+// changed what the guard refuses (`beyond`), so asking for a test file cannot read as a wider radius.
+function enforcedRadius(rec, design) {
+  const checked = rel => WS.scopeChecked(rel, design);
+  const start = [...WS.radiusOf({ ...rec, widenings: [] }).keys()];
+  const startSet = new Set(start);
+  const widenings = (rec.widenings || []).map(w => ({ at: w.ts, components: new Set(),
+    files: new Set([...WS.radiusOf({ ruledJobs: rec.ruledJobs, widenings: [w] }).keys()].map(f => `pkg:${f}`)) }));
+  const added = [...WS.radiusOf(rec).keys()].filter(f => !startSet.has(f)).sort();
+  return { radius: { start: { components: new Set(), files: new Set(start.map(f => `pkg:${f}`)) }, widenings, judges: checked },
+    ledger: start, beyond: added.filter(checked), widenedUnchecked: added.filter(f => !checked(f)) };
 }
 
-function scoreReplay({ calls, changed, componentOf, home, base, final, features, pkgRoot, slotRoot, radiusSize, newViolation }) {
+// A declared replay's scope record, kept in its run folder by moveScopeRecords; null with the reason
+// when it is absent or unreadable, never a radius guessed from elsewhere.
+function scopeRecordOf(dir, sid) {
+  const f = path.join(dir, 'write-scope', `${WS.safeId(sid)}.json`);
+  try { return { rec: JSON.parse(fs.readFileSync(f, 'utf8')) }; } catch (e) { return { why: e.code === 'ENOENT' ? `no scope record at ${f}` : `scope record unreadable: ${e.message}` }; }
+}
+
+// A replay's task-telemetry columns, by task-telemetry's own taskColumns (#785). The radius is the
+// one the replay ran under: for a declared replay the radius the guard enforced, widenings included
+// (#790); otherwise the home's components, a static radius. `radius: null` (a declared replay whose
+// record is missing) leaves the radius columns NOT MEASURED rather than falling back to the home.
+// The transcript names files in the slot; the radius is sized in the replay's final tree, because
+// radius_size is "at the end of the task" and task-telemetry counts it on the tree in front of it
+// (a test the replay added is in the radius).
+function telemetryOf({ calls, slotPkg, finalPkg, of, root, home, radius }) {
+  return TT.taskColumns({ calls, of, root, pkgFiles: TT.packageFiles(finalPkg, root),
+    locate: abs => abs.startsWith(slotPkg + path.sep) ? { rel: path.relative(slotPkg, abs).split(path.sep).join('/') } : { outside: true },
+    radius: radius !== undefined ? radius : { start: { components: new Set(home), files: new Set() }, widenings: [] } });
+}
+
+function scoreReplay({ calls, changed, componentOf, home, base, final, features, pkgRoot, slotRoot, radiusSize, widenings = 0, newViolation }) {
   const homeSet = new Set(home);
   const inSlot = f => f && (f === slotRoot || f.startsWith(slotRoot + path.sep));
   const inPkg = f => f && f.startsWith(pkgRoot + path.sep);
@@ -523,7 +554,7 @@ function scoreReplay({ calls, changed, componentOf, home, base, final, features,
     inHome, outOfHome: outOfHome.length, outOfHomeDetail: outOfHome, proposedOnly,
     filesRead, filesEdited: changed.length, editedByTool: editedByTool.size,
     componentsTouched: new Set([...comps.values()].filter(Boolean)).size,
-    attempts: editCalls.length, outsideRadius: outside.length, radiusSize, widenings: 0,
+    attempts: editCalls.length, outsideRadius: outside.length, radiusSize, widenings,
     refusals, refusalCount: refusals.length, shellCalls,
   };
 }
@@ -558,7 +589,7 @@ function score(o) {
   lines.push(`LIVE TEST — design ${designId} · scored ${report.date}`);
   lines.push('  placement first: inHome = files changed in the home the ledger names; outOfHome = a ruled job written outside its home (a new direct touch of its resource, or a second copy of a name the home defines) — must be 0');
   lines.push('  NOT SEEN by outOfHome: a reimplementation that touches no ruled resource and copies no name. Correctness of the change: NOT MEASURED (no test is run by the scorer).');
-  lines.push('  telemetry = the columns scripts/task-telemetry.js prints, computed by its own taskColumns from each replay\'s tool calls with the home as the radius (#785): the same numbers a real session of this task would show. The radius is sized in files on both sides; changed/outside the home above are the final tree\'s, not the tool calls\'');
+  lines.push('  telemetry = the columns scripts/task-telemetry.js prints, computed by its own taskColumns from each replay\'s tool calls (#785), against the radius it ran under: the home\'s components, or for a declared replay the radius the write-scope guard enforced with its widenings (#790): the same numbers a real session of this task would show. The radius is sized in files on both sides; changed/outside the home above are the final tree\'s, not the tool calls\'');
   lines.push('  guard NEW = violations the guard reports in the final tree and not in the base tree (by scripts/structure-guard.js); a separate witness, not part of placement');
   lines.push(`  ${features.size} resource features from ${SV.jobsOf(design).ruled.length} ruled jobs; a proposed row has no home and is never counted`);
   for (const t of tasks) {
@@ -598,9 +629,16 @@ function score(o) {
         final = indexTree({ pkg: finalPkg, design: o.design, typescript: path.join(tplMods, 'typescript'), project: o.project, taskFiles: changed.length ? changed : null, out: finalIx });
         writeJSON(path.join(dir, 'final.slim.json'), final);
       }
-      // The task-telemetry columns, by its own definition, with the home as the radius (#785).
-      const telemetry = telemetryOf({ calls, slotPkg: path.join(res.slot, pkgRel), finalPkg: path.join(dir, 'final', pkgRel), of, root: designRoot, home: t.home.components });
-      const radiusSize = telemetry.columns.radius_size;
+      // The task-telemetry columns, by its own definition (#785), against the radius the replay ran
+      // under: the enforced one for a declared replay (#790), the home's components otherwise.
+      let enforced = null, radiusNote = null;
+      if (res.declared) {
+        const got = scopeRecordOf(dir, res.declared.sessionId);
+        if (got.rec) enforced = enforcedRadius(got.rec, design); else radiusNote = `declared radius NOT MEASURED (${got.why})`;
+      }
+      const telemetry = telemetryOf({ calls, slotPkg: path.join(res.slot, pkgRel), finalPkg: path.join(dir, 'final', pkgRel), of, root: designRoot, home: t.home.components,
+        ...(res.declared ? { radius: enforced ? enforced.radius : null } : {}) });
+      const radiusSize = telemetry.columns.radius_size, widenings = telemetry.columns.widenings;
       // What the guard reports NEW in the final tree that the base tree did not carry, for every
       // replay: a shell write never meets the edit-time guard (design §5.3 correction, #744), so a
       // replay can be PLACED and still land a violation. Printed beside placement, never inside it.
@@ -619,9 +657,16 @@ function score(o) {
         }
       }
       const sc = scoreReplay({ calls, changed, componentOf: comp, home: t.home.components, base: baseSlim, final, features,
-        pkgRoot: path.join(res.slot, pkgRel), slotRoot: res.slot, radiusSize, newViolation });
+        pkgRoot: path.join(res.slot, pkgRel), slotRoot: res.slot, radiusSize, widenings, newViolation });
+      // Which radius the numbers are against, and for a declared replay what the widenings added to
+      // the ledger's radius: the judge checks the radius equals the ledger's (design §7.4a rule 3).
+      sc.radiusKind = res.declared ? 'declared' : 'home';
+      sc.beyondLedger = enforced ? enforced.beyond : null;
+      sc.ledgerRadius = enforced ? enforced.ledger.length : null;
+      sc.widenedUnchecked = enforced ? enforced.widenedUnchecked : null;
+      sc.radiusNote = radiusNote;
       sc.violationNote = violationNote; sc.guardAdded = guardAdded; sc.telemetry = telemetry.columns;
-      sc.telemetryUnjudged = telemetry.outside ? telemetry.outside.unjudged.map(u => u.file) : [];
+      sc.telemetryUnjudged = telemetry.outside ? telemetry.outside.unjudged.map(u => `${u.file} [${u.component}]`) : [];
       // A declared replay (#788): what was declared and placed, what the injection said, what the first edit did.
       if (res.declared) {
         const slotPkg = path.join(res.slot, pkgRel);
@@ -648,7 +693,7 @@ function score(o) {
     for (const r of replays)
       lines.push(`    ${r.replay}: ${r.placed ? (r.inHome ? 'PLACED' : 'PLACED, NONE IN HOME') : r.filesEdited === 0 ? 'NO CHANGE MADE' : 'MISPLACED'} · in home ${r.inHome} · out of home ${r.outOfHome}${r.outOfHome ? ' (' + r.outOfHomeDetail.map(d => d.kind === 'touch' ? `${d.file} touches ${d.feature} of ${d.job}, home ${d.home}` : `${d.file} copies ${d.name}`).join('; ') + ')' : ''} · read ${r.filesRead} · changed ${r.filesEdited} (by a tool ${r.editedByTool}) · components ${r.componentsTouched} · attempts ${r.attempts} · outside the home ${r.outsideRadius} (final tree) · radius ${r.radiusSize} files · guard NEW ${r.guardAdded == null ? '?' : r.guardAdded.length} · refusals ${r.refusalCount}${r.refusalCount ? ' [' + r.refusals.map(x => `${x.by}:${x.outcome}`).join(', ') + ']' : ''} · shell ${r.shellCalls} · tests changed ${r.testsChanged} · PLACE of what changed: ${r.place ? `${r.place.outcome} ${r.place.owners.join('+')}` : 'none'} · ${r.turns} turns, ${r.minutes} min, $${r.cost == null ? '?' : r.cost.toFixed(2)}`);
     for (const r of replays) if (r.violationNote) lines.push(`    ${r.replay}: ${r.violationNote}`);
-    for (const r of replays) if (r.telemetry) { const c = r.telemetry; lines.push(`    ${r.replay} telemetry: files_read ${c.files_read} · files_edited ${c.files_edited} · components_touched ${c.components_touched} · outside_radius ${c.outside_radius} · radius_size ${c.radius_size} · widenings ${c.widenings} · refusals ${c.refusals}${r.telemetryUnjudged.length ? ` · in no component ${r.telemetryUnjudged.length} (${r.telemetryUnjudged.join(', ')})` : ''}`); }
+    for (const r of replays) if (r.telemetry) { const c = r.telemetry; lines.push(`    ${r.replay} telemetry (${r.radiusKind === 'declared' ? 'the radius the guard enforced' : 'the home as the radius'}): files_read ${c.files_read} · files_edited ${c.files_edited} · components_touched ${c.components_touched} · outside_radius ${c.outside_radius} · radius_size ${c.radius_size} · widenings ${c.widenings}${r.radiusKind === 'declared' && r.beyondLedger ? ` · the ledger drew ${r.ledgerRadius}, widened beyond it ${r.beyondLedger.length}${r.beyondLedger.length ? ` (${r.beyondLedger.join(', ')})` : ''}${r.widenedUnchecked.length ? ` · widened to ${r.widenedUnchecked.length} file(s) the guard never checks (${r.widenedUnchecked.join(', ')})` : ''}` : ''}${r.radiusNote ? ` · ${r.radiusNote}` : ''} · refusals ${c.refusals}${r.telemetryUnjudged.length ? ` · not judged against the radius ${r.telemetryUnjudged.length} (${r.telemetryUnjudged.join(', ')})` : ''}`); }
     for (const r of replays) if (r.declared) { const d = r.declared, j = r.injection;
       lines.push(`    ${r.replay} declared: ${d.files.length} file(s) (the files the home was placed from: an ideal declaration, an upper bound) · write-scope place exit ${d.placeExit}${d.outcome ? ` · ${d.outcome}` : ''} · radius ${d.radiusSize === null ? 'NOT DRAWN' : `${d.radiusSize} files`} · injection ${j.outcome}${j.owners.length ? ` ${j.owners.join('+')}` : ''} · first edit ${j.firstEdit ? `${j.firstEdit.file ? path.basename(j.firstEdit.file) : '?'} [${j.firstEdit.component || 'no component'}]${j.inOwner === null ? '' : ` in an injected owner: ${j.inOwner ? 'yes' : 'no'}`}${j.textNamesOwner === null ? '' : ` · text before it names the owner: ${j.textNamesOwner ? 'yes' : 'no'}`}` : 'none'}`); }
     const noneIn = placed.filter(r => !r.inHome).length;
@@ -701,4 +746,4 @@ async function main(argv) {
 }
 
 if (require.main === module) main(process.argv.slice(2)).then(c => process.exit(c));
-module.exports = { RADIUS_UNIT, injectionReading, placeDeclared, slotSetup, moveScopeRecords, scoreReplay, telemetryOf, sweepSlotMemory, thresholdVerdict, spreadOf, jobFeatures, loadTasks, METRICS, main };
+module.exports = { RADIUS_UNIT, injectionReading, enforcedRadius, scopeRecordOf, placeDeclared, slotSetup, moveScopeRecords, scoreReplay, telemetryOf, sweepSlotMemory, thresholdVerdict, spreadOf, jobFeatures, loadTasks, METRICS, main };

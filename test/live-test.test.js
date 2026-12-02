@@ -250,6 +250,56 @@ console.log('the telemetry columns: the live test and task-telemetry give the sa
   try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
 }
 
+console.log('\na declared replay is read against the radius the guard enforced, each widening at its time (#790)');
+{
+  const TT = require('../scripts/task-telemetry.js');
+  const R = require('../hooks/structure-rules.js');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'anvi-lt790-'));
+  const PKG = path.join(root, 'pkg');
+  for (const f of ['src/home/a.ts', 'src/home/b.ts', 'src/home/c.ts', 'src/home/d.ts', 'src/home/__tests__/a.test.ts', 'src/away/x.ts', 'src/away/y.ts']) {
+    fs.mkdirSync(path.dirname(path.join(PKG, f)), { recursive: true }); fs.writeFileSync(path.join(PKG, f), 'export {}\n');
+  }
+  const design = { root: 'src', excludes: ['__tests__', '.test.'], components: { home: { dirs: ['home'], purpose: 'holds the job' }, away: { dirs: ['away'], purpose: 'another' } }, allowed: [] };
+  // The record write-scope.js --place writes, with the widenings write-scope.js --widen appends:
+  // the ledger drew a.ts; b.ts is widened at 10:02 (after the 10:01 edit, before the 10:03 one), a
+  // ruled job is widened at 10:04, and a test file the guard never checks is widened too.
+  const rec = { radius: { jobs: [{ id: 'home/job', files: ['src/home/a.ts'] }], doorCallers: [], newFiles: [] },
+    ruledJobs: { 'away/job': { files: ['src/away/y.ts'] } },
+    widenings: [
+      { ts: '2026-11-21T10:04:00.000Z', items: ['away/job'], why: 'job' },
+      { ts: '2026-11-21T10:02:00.000Z', items: ['src/home/b.ts'], why: 'needed' },
+      { ts: '2026-11-21T10:02:30.000Z', items: ['src/home/__tests__/a.test.ts'], why: 'its test' }] };
+  const e = LT.enforcedRadius(rec, design);
+  ok(e.ledger.join() === 'src/home/a.ts', `the ledger's radius is the placement's files (${e.ledger.join()})`);
+  ok(e.beyond.join() === 'src/away/y.ts,src/home/b.ts', `beyond it: the files the widenings added that the guard checks, a job's own files included (${e.beyond.join()})`);
+  ok(e.widenedUnchecked.join() === 'src/home/__tests__/a.test.ts', `a widened test file is printed apart, never as a wider radius (${e.widenedUnchecked.join()})`);
+  const at = (ts, name, file) => ({ tool: name, file: path.join(PKG, file), outcome: 'applied', at: ts });
+  const calls = [
+    at('2026-11-21T10:01:00.000Z', 'Edit', 'src/home/b.ts'),    // before b.ts was widened: outside
+    at('2026-11-21T10:03:00.000Z', 'Edit', 'src/home/b.ts'),    // after: inside
+    at('2026-11-21T10:03:30.000Z', 'Edit', 'src/home/c.ts'),    // in the home but never in the radius: outside
+    at('2026-11-21T10:05:00.000Z', 'Edit', 'src/away/y.ts'),    // brought in by the job widening: inside
+    at('2026-11-21T10:06:00.000Z', 'Write', 'src/home/__tests__/a.test.ts'), // never checked by the guard: apart
+    at('2026-11-21T10:06:30.000Z', 'Edit', 'src/home/a.ts')];   // the ledger's own file: inside
+  const of = R.componentOf(design, 'src/');
+  const tel = LT.telemetryOf({ calls, slotPkg: PKG, finalPkg: PKG, of, root: 'src/', home: ['home'], radius: e.radius });
+  const c = tel.columns;
+  ok(c.outside_radius === 2 && tel.outside.list.map(x => x.file).join() === 'src/home/b.ts,src/home/c.ts' && tel.outside.calls === 2,
+     `each edit is judged against the radius in force at its time: b.ts before its widening and c.ts are outside (${tel.outside.list.map(x => x.file).join()}, ${tel.outside.calls} calls)`);
+  ok(c.widenings === 3 && c.radius_size === 4 && tel.outside.startSize === 1,
+     `widenings ${c.widenings}, radius ${tel.outside.startSize} file at the start and ${c.radius_size} at the end (the guard's radiusOf counts the test file too)`);
+  ok(tel.outside.unjudged.length === 1 && /not checked/.test(tel.outside.unjudged[0].component), 'the test file is listed apart as one the guard never checks');
+  const home = LT.telemetryOf({ calls, slotPkg: PKG, finalPkg: PKG, of, root: 'src/', home: ['home'] }).columns;
+  ok(home.outside_radius === 1 && home.widenings === 0, `the same calls against the home read differently (${home.outside_radius} outside, ${home.widenings} widenings): which radius was used is the point`);
+  const none = LT.telemetryOf({ calls, slotPkg: PKG, finalPkg: PKG, of, root: 'src/', home: ['home'], radius: null }).columns;
+  ok(none.outside_radius === null && none.radius_size === null && none.widenings === null, 'a declared replay with no scope record reads NOT MEASURED (null), never the home');
+  const runDir = path.join(root, 'run');
+  ok(/no scope record/.test(LT.scopeRecordOf(runDir, 'sid-1').why || ''), 'a missing record says so');
+  fs.mkdirSync(path.join(runDir, 'write-scope'), { recursive: true }); fs.writeFileSync(path.join(runDir, 'write-scope', 'sid-1.json'), JSON.stringify(rec));
+  ok(LT.scopeRecordOf(runDir, 'sid-1').rec.widenings.length === 3, 'and the record moved into the run folder is the one read');
+  try { fs.rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
 try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* best effort */ }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
