@@ -46,7 +46,7 @@ The full story, with every figure: [#698](https://github.com/MrityunjayBhardwaj/
 - **What came with it** (each described in [`ENFORCE.md`](ENFORCE.md)):
   - placing a task by its nearest owner, with four outcomes: home, split, no existing home, couldn't tell;
   - a write-scope check that refuses an edit outside the task's radius;
-  - the task's owners and doors, shown at session start;
+  - the task's owners and doors, shown at session start when the session declares its task;
   - a live test that replays fixed tasks as real sessions and scores placement first;
   - a judge that reopens a ruling, or the guard, by exit code.
 - **Known limits:**
