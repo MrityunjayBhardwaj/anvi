@@ -31,7 +31,31 @@
 - What changed: [`CHANGELOG.md` → 2026.10.0](CHANGELOG.md)
 - The full story, with proofs: [issue #532](https://github.com/MrityunjayBhardwaj/anvi/issues/532)
 - No migration needed. Run `./install.sh --sync`, or `/anvi:update`. Nothing is armed until you arm a package.
-- **Next:** *Architecture* (`2026.11.0`). Know where every job belongs, and make the part a machine can enforce binding ([#698](https://github.com/MrityunjayBhardwaj/anvi/issues/698)).
+
+## 🏁 Milestone met: Architecture (`2026.11.0`, not released yet)
+
+**A design can now say who owns what, not only who may import whom.** Anvi surveys a project with the project's own TypeScript type checker and builds an ownership ledger: one owner per outside library, piece of shared state, registry and owner-only function (a *door*), and one home per job. You rule a row by giving it a date. From then on, the guard refuses an edit that makes a second component reach for what another one owns, and tells the agent to go through the owner. A row you haven't ruled is reported, never refused.
+
+**Proven on stave.** The sound library (`@strudel/webaudio`) was ruled to the `engine` component. Six live sessions were then replayed, with the plan committed before any ran.
+- **When the task's issue named the library's sound list:** the guard refused the direct import 3 of 3 times. Each agent then added the loader to `engine` and called it from there. Nothing reached the library by another route.
+- **On the plain version of the task:** no agent reached for the library directly, in 6 of 6 runs (3 before the ruling, 3 after). So the refusal comes into play when the direct import is the obvious move.
+- **What the survey found:** 7 of the 20 candidate duplicated jobs on stave touch something ownable (35.0%). Those are what a refusal can prevent; the other 13 are pure logic, which no ownership rule sees.
+
+The full story, with every figure: [#698](https://github.com/MrityunjayBhardwaj/anvi/issues/698).
+
+- **What came with it** (each described in [`ENFORCE.md`](ENFORCE.md)):
+  - placing a task by its nearest owner, with four outcomes: home, split, no existing home, couldn't tell;
+  - a write-scope check that refuses an edit outside the task's radius;
+  - the task's owners and doors, shown at session start when the session declares its task;
+  - a live test that replays fixed tasks as real sessions and scores placement first;
+  - a judge that reopens a ruling, or the guard, by exit code.
+- **Known limits:**
+  - a read through a global isn't seen as a touch ([#801](https://github.com/MrityunjayBhardwaj/anvi/issues/801));
+  - an edit made through the shell is judged only after the command runs and at merge, never before it lands;
+  - 9 of stave's 10 ruled jobs declare no door yet;
+  - the placer finds 2 of 10 ruled jobs, below its floor of 0.8 ([#795](https://github.com/MrityunjayBhardwaj/anvi/issues/795)).
+- **Not released:** no version is cut yet, and the latest release is still `2026.10.0`. The work is on `main`.
+- **Next:** *Placed* (`2026.12.0`). New work lands where it belongs ([#658](https://github.com/MrityunjayBhardwaj/anvi/issues/658)).
 
 ## ✨ What Anvi does
 
@@ -187,6 +211,12 @@ The guard refuses an edit that adds an import your design doesn't allow. It does
 | 4. **Arm** | `node structure-guard.js --design design.json --graph <depcruise.json> --package <dir> --arm --baseline baseline.json` registers the package, but only if two independent import graphs agree: the hook's own and [dependency-cruiser](https://github.com/sverweij/dependency-cruiser)'s (`depcruise --output-type json <src> > depcruise.json`) |
 | 5. **Read the trial** | `node structure-refusals.js --package <dir> --since <time>` counts every refusal and every chance to refuse, so an untested window can't read as a passed one |
 | 6. **Lock it** (optional) | `node structure-lock.js promote --package <dir>` shows every field that would change and prints a `sudo` command pinned to exactly what you reviewed (or, until the lock's own node and installed copy exist, what is missing). Once locked, what decides a refusal lives in a root-owned directory and changes only with your password. |
+
+**Owners, not only imports.** A design can also carry an ownership ledger:
+- `resources`: one row per outside library, piece of state, registry or door, each with its owner;
+- `jobs`: each job's home, its resources and its doors.
+
+`node ownership-ledger.js --design design.json --graph <depcruise.json>` proposes rows from the import graph. Add `--index`, from `ownership-index.js`, to read the project's own type checker. It never writes the design in place. A row refuses only once you give it a date (`"ruled": "YYYY-MM-DD"`). Until then, what it finds is reported as "would refuse once ruled". Ruling a row doesn't change the design id, so no new baseline is needed. Details: [`ENFORCE.md` → Structure Guard](ENFORCE.md#structure-guard--the-edge-that-erodes-a-design-refused-only-when-it-is-new) (the ledger, entrances, doors), [Write Scope](ENFORCE.md#write-scope--a-write-outside-the-tasks-radius-refused-with-the-radius-named), [the live test](ENFORCE.md#the-live-test--fixed-tasks-replayed-by-real-sessions-scored-placement-first) and [the judge](ENFORCE.md#the-judge--after-a-ruling-the-live-test-decides-whether-to-reopen-it-by-exit-code).
 
 A refusal offers two remedies: change the code, or change the design, which is your decision. `structure-guard.js --proposed <design.json>` shows what a design change would reclassify, in both directions, before you make it. A merge through Claude Code (`gh pr merge`) is judged too, so imports written through the shell are caught at merge.
 
