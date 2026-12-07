@@ -22,17 +22,7 @@
 > [!TIP]
 > **Catalogues make the black box transparent.** Reasoning becomes _deductive_ — from stated principles to conclusions, confirmed by observation — instead of _empirical_ — probing a black box through failure. Anvi is fully standalone: one `./install.sh` and you're running.
 
-## 🎯 Latest release: Armed (`2026.10.0`)
-
-**The framework starts refusing.** Until now, Anvi advised: it put the right notes in front of an agent and hoped they were read. From Armed on, it can also refuse. You declare a project's design (its components, and which may import which), and an edit that breaks it is refused before it lands. What decides a refusal can be locked per package in a root-owned directory, so it changes only with your password and never because an agent edited it.
-
-**Proven on a real project.** stave was armed for a two-week trial. The guard refused 2 edits out of 2 chances, and both refusals were ruled right. Then the list of allowed rule breaks shrank for the first time, from 18 to 17. Moving a misplaced helper to its rightful owner exposed a test that had been quietly forcing the architecture out of shape. The test was fixed instead of the design being bent.
-
-- What changed: [`CHANGELOG.md` → 2026.10.0](CHANGELOG.md)
-- The full story, with proofs: [issue #532](https://github.com/MrityunjayBhardwaj/anvi/issues/532)
-- No migration needed. Run `./install.sh --sync`, or `/anvi:update`. Nothing is armed until you arm a package.
-
-## 🏁 Milestone met: Architecture (`2026.11.0`, not released yet)
+## 🎯 Latest release: Architecture (`2026.12.0`)
 
 **A design can now say who owns what, not only who may import whom.** Anvi surveys a project with the project's own TypeScript type checker and builds an ownership ledger: one owner per outside library, piece of shared state, registry and owner-only function (a *door*), and one home per job. You rule a row by giving it a date. From then on, the guard refuses an edit that makes a second component reach for what another one owns, and tells the agent to go through the owner. A row you haven't ruled is reported, never refused.
 
@@ -54,8 +44,11 @@ The full story, with every figure: [#698](https://github.com/MrityunjayBhardwaj/
   - an edit made through the shell is judged only after the command runs and at merge, never before it lands;
   - 9 of stave's 10 ruled jobs declare no door yet;
   - the placer finds 2 of 10 ruled jobs, below its floor of 0.8 ([#795](https://github.com/MrityunjayBhardwaj/anvi/issues/795)).
-- **Not released:** no version is cut yet, and the latest release is still `2026.10.0`. The work is on `main`.
-- **Next:** *Placed* (`2026.12.0`). New work lands where it belongs ([#658](https://github.com/MrityunjayBhardwaj/anvi/issues/658)).
+- What changed: [`CHANGELOG.md` → 2026.12.0](CHANGELOG.md)
+- No migration needed. Run `./install.sh --sync`, or `/anvi:update`, to link and register the five new hooks; `./install.sh --check` names any not linked yet. Nothing new refuses until a design carries a ruled row, a task declares its radius, or a registry entry names areas.
+- **Next:** *Placed* (`2027.01.0`). New work lands where it belongs ([#658](https://github.com/MrityunjayBhardwaj/anvi/issues/658)).
+
+**Before that, Armed (`2026.10.0`): the framework started refusing.** An edit that breaks a project's declared design is refused before it lands, and what decides a refusal can be locked so it changes only with your password. On stave's two-week trial the guard refused 2 edits out of 2 chances, and both were ruled right ([#532](https://github.com/MrityunjayBhardwaj/anvi/issues/532)).
 
 ## ✨ What Anvi does
 
@@ -185,6 +178,7 @@ changelog, and `--version-list` shows it in the `MIGRATE` column.
 
 ```
   VERSION     RELEASED     MIGRATE  SUMMARY
+  v2026.12.0  2026-12-07            Architecture: a design names who owns each librar...  ◀ latest
   v2026.10.0  2026-10-30            Armed: the framework starts refusing. An edit tha...  ◀ installed
   v2026.08.0  2026-08-01   yes      Two changes require an existing install to migrat...
   v2.0.0      2026-07-23   yes      Major release. Since 1.1.0 the framework grew a c...

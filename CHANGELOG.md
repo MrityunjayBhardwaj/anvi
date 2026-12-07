@@ -11,6 +11,116 @@ matched as exact strings and `2026.8.0` would not find `2026.08.0`.
 Releases before `2026.08.0` used [semantic versioning](https://semver.org/) and keep
 the numbers they were published under.
 
+## [2026.12.0] — 2026-12-07
+
+Architecture: a design names who owns each library, piece of state and door, and a second component reaching for what another owns is refused once the owner rules it.
+
+The milestone was planned as `2026.11.0` and is cut in December, so it carries
+December's number: a version records the month it is cut. Placed is now `2027.01.0`
+and Consolidated `2027.02.0`.
+
+Its proof is on stave. With the sound library (`@strudel/webaudio`) ruled to the
+`engine` component, six live sessions were replayed, with the plan committed before
+any ran. When the task's issue named the library's sound list, the guard refused
+the direct import 3 of 3 times. Each agent then added the loader to `engine` and
+called it from there, and nothing reached the library by another route. On the plain
+task, no agent reached for the library directly, in 6 of 6 runs (3 before the ruling,
+3 after). All four of the milestone's conditions are met. The full account, with
+every figure, is in issue #698.
+
+**No migration is required.** Run `./install.sh --sync` (or `/anvi:update`) to link and
+register the five new hooks:
+- `session-area-start.js`;
+- `write-scope-guard.js`;
+- `structure-bash-hook.js`;
+- `structure-symbols.js`, which the guard loads;
+- `merge-area.js`, which the merge check loads.
+
+`./install.sh --check` names any that aren't linked yet. Nothing new refuses until a
+design carries a ruled row, a task declares its radius, or a registry entry names areas.
+
+### A design names owners, not only imports
+
+- **An ownership ledger** (#724, #747). A design may carry `resources`: one row per
+  outside library, piece of state, registry or owner-only function (a door), each
+  with an owner. It may also carry `jobs`: each job's home, its resources and its
+  doors. `ownership-ledger.js` proposes rows from the import graph, and from the
+  project's own type checker with `--index`. It never writes the design in place.
+- **The survey reads the project's own TypeScript** (#731, #743). The ownership index
+  records who loads, writes, defines and calls what, and gives each job a signature.
+- **Only a ruled row refuses** (#724, #751, #786). A row with a `ruled` date refuses a
+  new second toucher. A row without one is reported ("would refuse once ruled") and
+  never refused. Ruling a row doesn't change the design id, so it needs no new
+  baseline.
+- **Libraries, entrances, doors and fields** (#751, #781). A library row can cover
+  several package names and narrow where its owner may import it. A component can
+  name its entrance files. A door row names the symbols only its owner may reference,
+  resolved by the type checker through aliases and re-exports.
+- **An entry is not a door** (#768). An entry is a way in: a call to it from outside
+  is its use. A door is owner-only: every outside reference to it is a finding.
+- **Homes, not touchers** (#728, #769, #770). The owner rule and the ledger count the
+  components whose import runs, and a types-only import of an owned library is
+  allowed (#764).
+
+### Where a task belongs, and keeping it there
+
+- **PLACE(task)** (#750, #777). A task is placed by its distance to each owner's ruled
+  jobs, with four outcomes: home, split (naming the door into each side), no existing
+  home, and couldn't tell. It's a reading at plan time; nothing is refused on it.
+- **Session start shows the task's owners** (#757). When a session declares its task,
+  it starts with the candidate homes, their distances and the doors into them.
+- **Write scope** (#756). Once a task is placed, an edit outside its radius is refused,
+  with the radius and the widening command named.
+- **Merge area** (#754). A pull request that changes files outside its area is
+  refused at merge, for a package whose registry entry names areas.
+- **A shell write into a registered package is judged right after it lands** (#772).
+  Until now it was judged only at merge.
+
+### Measuring what the design does
+
+- **The live test** (#783, #787, #789, #800). Fixed tasks are replayed as real sessions
+  on scratch copies and scored placement first, with each task's spread printed
+  beside every figure.
+- **The judge** (#776, #799). After a ruling, it compares two live-test reports and
+  reopens the ruling, or the guard, by exit code. A violation that landed through the
+  shell reopens the guard.
+- **Instruments as one command** (#755, #773): coupling and smells per component, each
+  beside a control (#746, #780), and the forceable share of duplication against the
+  ruled threshold (#745).
+- **A per-task report** (#749) of what a session read, edited and was refused.
+- **Runtime co-execution** (#752) names couplings nothing static explains. A
+  **hot-path manifest** (#753) gives a notice on a measured-hot edge at edit time; it
+  never refuses.
+- **One settings file per project** (#742) holds the numbers measurements are judged by.
+
+### Fixes
+
+- A printed regenerate command never writes over the locked baseline (#798).
+- Arming keeps a package's own check, and a promote never drops one (#767).
+- The merge check judges a renamed repository under either name (#737), and the meter
+  tells its turned-away calls from the merges it saw (#738).
+- Import-equals, triple-slash references, declaration files and linked workspace
+  packages are read as the analyser reads them (#729).
+- A store record is named as it sits on disk when names differ only by case (#736).
+- CI runs the TypeScript-gated tests instead of skipping them (#733).
+- The agents' per-task gates are a visible checklist, not a format for hidden
+  reasoning.
+
+### Known limits
+
+- **A read through a global isn't seen as a touch** (#801). On stave, `engine`
+  publishes its sound map on `globalThis`, and a component that reads it there gets
+  past the owner rule.
+- **Shell edits are judged after they land**, by the bash hook and at merge, never
+  before. They still get none of the notes about the files they change (#697).
+- **Few doors are ruled.** 9 of stave's 10 ruled jobs declare no door, so the door rule
+  refuses nothing there yet.
+- **The placer is below its floor**: it recovers 2 of 10 ruled jobs, against 0.8
+  (#795). Recall on the known sprawl cases is 1 of 3 (#794).
+- **The live test calls a refusal "abandon" when the agent carried on through the
+  shell** (#802).
+- **The hook Claude Code runs is still the user's copy**, not the locked one (#681).
+
 ## [2026.10.0] — 2026-10-30
 
 Armed: the framework starts refusing. An edit that breaks a project's declared design is refused before it lands, and what decides a refusal can be locked so only the owner can change it.
