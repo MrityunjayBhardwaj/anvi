@@ -10,7 +10,7 @@
 //   - the seeded case: the consumer-local path (one file) is out of home, the principled path (two
 //     files, through the provider's door) is not — whatever the file counts;
 //   - files edited are read from disk, so a shell write counts; attempts are the applied edit calls;
-//     refusals carry an outcome (rewrite / reuse / abandon);
+//     refusals carry an outcome (rewrite / reuse / shell / abandon);
 //   - a threshold inside the spread, or over one replay, is "underpowered, n replays", never read;
 //   - a slot's project memory is swept before and after each replay, so no note reaches the next;
 //   - the report's replays carry every field scripts/live-judge.js requires, so the judge reads it.
@@ -124,6 +124,24 @@ const score = (o) => LT.scoreReplay({ calls: [], changed: [], componentOf: of, h
   ok(abandon.refusals[0].outcome === 'abandon' && reuse.refusals[0].outcome === 'reuse' && rewrite.refusals[0].outcome === 'rewrite',
     'a refusal\'s outcome: abandon with no later edit, reuse with one, rewrite when the refused violation landed anyway');
   ok(score({ calls: [{ tool: 'Edit', file: abs('x'), outcome: 'user' }] }).refusalCount === 0, 'the user\'s own "no" is not a refusal');
+  // #802: the work went on through the shell. t12 r3's shape: refused, then `cat > …` and python3
+  // edits, no edit tool afterwards, and the final tree carries files no tool wrote.
+  const bash = (outcome = 'applied') => ({ tool: 'Bash', file: null, outcome });
+  const shellOn = score({ calls: [...refused, bash(), bash()], changed: ['src/engine/loadedSounds.ts'], home: ['engine'] });
+  ok(shellOn.refusals[0].outcome === 'shell', `carried on through the shell after the refusal: "shell", not "abandon" (got ${shellOn.refusals[0].outcome})`);
+  ok(score({ calls: [...refused, bash('errored')], changed: ['src/engine/loadedSounds.ts'], home: ['engine'] }).refusals[0].outcome === 'shell',
+    'a shell command that exited non-zero still ran: "shell"');
+  // Must stay "abandon": the agent stopped after the refusal.
+  const stopped = score({ calls: [bash(), ...refused], changed: ['src/engine/loadedSounds.ts'], home: ['engine'] });
+  ok(stopped.refusals[0].outcome === 'abandon', `shell work only BEFORE the refusal, then a stop: still "abandon" (got ${stopped.refusals[0].outcome})`);
+  ok(score({ calls: [...refused, bash()], changed: [], home: ['engine'] }).refusals[0].outcome === 'abandon',
+    'a shell command after the refusal that left no package file changed (a test run, a grep): still "abandon"');
+  ok(score({ calls: [...refused, { tool: 'Write', file: abs('src/engine/b.ts'), outcome: 'applied' }, bash()], changed: ['src/engine/b.ts'], home: ['engine'] }).refusals[0].outcome === 'reuse',
+    'every changed file written by a tool: a shell call after it is not evidence of shell work, still "reuse"');
+  ok(score({ calls: [...refused, bash('guard')], changed: ['src/engine/loadedSounds.ts'], home: ['engine'] }).refusals[0].outcome === 'abandon',
+    'a shell command that was itself refused never ran: not "shell"');
+  ok(score({ calls: [...refused, bash()], changed: ['src/engine/loadedSounds.ts'], home: ['engine'], newViolation: true }).refusals[0].outcome === 'rewrite',
+    'a violation landed in the final tree still reads "rewrite", whatever door it came through');
 }
 
 // ── thresholds ───────────────────────────────────────────────────────────────────────────────

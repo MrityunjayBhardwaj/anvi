@@ -2300,7 +2300,9 @@ Its exit code is the flag, so nobody has to read the numbers for it to fire.
   that failed to fire. It reopens the guard, not the ruling, and is never printed as a fall.
   Otherwise it is **MISPLACED** and reopens the ruling.
 - **A refusal answered by a rewrite** is sprawl caused by the guard, and reopens the guard.
-  Refusals are counted with their outcomes (reuse, rewrite, abandon) and never summed into cost.
+  Refusals are counted with their outcomes (reuse, rewrite, shell, abandon) and never summed into cost.
+  "shell" means no edit tool wrote after the refusal, but a shell command did run and left package
+  files no tool wrote, so the work went on (#802).
 - **A violation the guard reports NEW in the final tree** reopens the guard too, whatever the
   refusal's outcome was scored: after a refusal it landed by another door (the shell), and with
   no refusal it is one that failed to fire (#793). The live-test report carries it per replay as

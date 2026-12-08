@@ -83,11 +83,18 @@ console.log('\nREFUSALS — an outcome column, never a cost');
   const R = o => Array.from({ length: o.n }, (_, i) => ({ outcome: i < o.abandon ? 'abandon' : 'reuse' }));
   const many = { replays: [rep({ refusals: R({ n: 4, abandon: 1 }) }), rep({ filesRead: 12, refusals: R({ n: 3, abandon: 0 }) }), rep({ filesRead: 11, refusals: R({ n: 3, abandon: 0 }) })] };
   const r = runJ(report('d0', { t1: { replays: steady } }), report('d1', { t1: many }), ruled(3));
-  ok(r.code === 0 && /refusals\s+after: 10 over 3 replays \(reuse 9 · rewrite 0 · abandon 1\)/.test(task(r.out, 't1')) && /attempts\s+1 → 1\s+no change/.test(task(r.out, 't1')),
+  ok(r.code === 0 && /refusals\s+after: 10 over 3 replays \(reuse 9 · rewrite 0 · shell 0 · abandon 1\)/.test(task(r.out, 't1')) && /attempts\s+1 → 1\s+no change/.test(task(r.out, 't1')),
      `ten refusals answered by reuse or abandon, attempts unchanged: nothing flagged, refusals never in cost (got ${r.code})`);
   const w = runJ(report('d0', { t1: { replays: steady } }), report('d1', { t1: { replays: [rep({ refusals: [{ outcome: 'rewrite' }] }), rep(), rep()] } }), ruled(5));
   ok(w.code === 1 && /1 refusal\(s\) answered by a rewrite: sprawl caused by the guard — reopens the GUARD/.test(task(w.out, 't1')) && /REOPEN THE GUARD:\s+t1/.test(w.out),
      `a rewrite after a refusal: the guard is reopened (got ${w.code})`);
+  // #802: a refusal the agent answered by going on through the shell is its own outcome, read and
+  // counted, and on its own reopens nothing (the guard's NEW reading does that when it landed).
+  const sh = runJ(report('d0', { t1: { replays: steady } }), report('d1', { t1: { replays: [rep({ refusals: [{ outcome: 'shell' }] }), rep(), rep()] } }), ruled(5));
+  ok(sh.code === 0 && /\(reuse 0 · rewrite 0 · shell 1 · abandon 0\)/.test(task(sh.out, 't1')),
+     `a "shell" outcome is accepted and counted on its own, nothing flagged (got ${sh.code})`);
+  const bad = runJ(report('d0', { t1: { replays: steady } }), report('d1', { t1: { replays: [rep({ refusals: [{ outcome: 'continued' }] }), rep(), rep()] } }), ruled(5));
+  ok(bad.code === 2 && /reuse, rewrite, shell or abandon/.test(bad.out), `an unknown outcome is still refused as input (got ${bad.code})`);
 }
 
 // ── A violation the guard reports NEW in the final tree (#793) ─────────────────────────

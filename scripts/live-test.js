@@ -57,8 +57,9 @@
 // §5.3 correction of 2026-11-05).
 //
 // A REFUSAL'S OUTCOME. "rewrite" when the final tree carries a violation the base did not — the
-// refused change landed by another door; "abandon" when no later edit was applied to a package
-// file; otherwise "reuse".
+// refused change landed by another door; "reuse" when a later edit tool wrote a package file;
+// "shell" when none did but a shell command ran after the refusal and the final tree has package
+// files no tool wrote — the work went on through the shell, order unknown (#802); otherwise "abandon".
 //
 // Usage:
 //   node scripts/live-test.js prepare --tasks <dir> --repo <read-only git dir> --work <dir>
@@ -546,10 +547,19 @@ function scoreReplay({ calls, changed, componentOf, home, base, final, features,
     for (const s of sites) if (!was.has(s.file) && changed.includes(s.file) && !homeSet.has(s.component) && homeHad)
       outOfHome.push({ file: s.file, component: s.component, kind: 'copy', name });
   }
+  // Package files changed on disk that no edit tool wrote: only a shell command can have changed them.
+  const toolWritten = new Set(editCalls.map(c => rel(c.file)));
+  const shellWritten = changed.filter(f => !toolWritten.has(f));
   const refusals = calls.filter(c => c.outcome === 'guard' || c.outcome === 'other').map((c, i, all) => {
     const idx = calls.indexOf(c);
-    const later = calls.slice(idx + 1).some(x => x.outcome === 'applied' && ['Edit', 'Write', 'MultiEdit'].includes(x.tool) && inPkg(x.file));
-    return { by: c.outcome, tool: c.tool, file: c.file ? rel(c.file) : null, outcome: newViolation ? 'rewrite' : later ? 'reuse' : 'abandon' };
+    const after = calls.slice(idx + 1);
+    const later = after.some(x => x.outcome === 'applied' && ['Edit', 'Write', 'MultiEdit'].includes(x.tool) && inPkg(x.file));
+    // A shell command that ran after the refusal (an error exit still ran; a denied one did not), with
+    // a package file on disk that no tool wrote: the work went on through the shell (#802). The final
+    // tree has no times, so which shell call wrote which file is unknown — told apart from "reuse",
+    // never folded into it, and never "abandon".
+    const shellAfter = shellWritten.length > 0 && after.some(x => x.tool === 'Bash' && ['applied', 'errored', 'interrupted'].includes(x.outcome));
+    return { by: c.outcome, tool: c.tool, file: c.file ? rel(c.file) : null, outcome: newViolation ? 'rewrite' : later ? 'reuse' : shellAfter ? 'shell' : 'abandon' };
   });
   return {
     inHome, outOfHome: outOfHome.length, outOfHomeDetail: outOfHome, proposedOnly,

@@ -44,7 +44,7 @@
 //       "replays": [ { "inHome": <edits in the home>, "outOfHome": <edits writing the job elsewhere>,
 //                      "filesRead": n, "filesEdited": n, "componentsTouched": n, "attempts": n,
 //                      "outsideRadius": n, "radiusSize": n, "widenings": n,
-//                      "refusals": [ { "outcome": "reuse" | "rewrite" | "abandon" } ],
+//                      "refusals": [ { "outcome": "reuse" | "rewrite" | "shell" | "abandon" } ],
 //                      "guardAdded": [ "<violation key>", … ] | null,      (optional; null = not measured)
 //                      "radiusKind": "home" | "declared",                   (optional; absent = home)
 //                      "beyondLedger": [ "<file>", … ] | null }, … ] } } }  (declared: files widened past the ledger's radius)
@@ -67,7 +67,7 @@ const PS = require('./project-settings.js');
 
 const COST = ['filesRead', 'filesEdited', 'componentsTouched', 'attempts', 'outsideRadius'];
 const NUMERIC = ['inHome', 'outOfHome', ...COST, 'radiusSize', 'widenings'];
-const OUTCOMES = new Set(['reuse', 'rewrite', 'abandon']);
+const OUTCOMES = new Set(['reuse', 'rewrite', 'shell', 'abandon']);
 const KINDS = new Set(['home', 'declared']);
 const kindOf = r => r.radiusKind || 'home';
 const kindsOf = rs => [...new Set(rs.map(kindOf))].sort().join('+');
@@ -83,7 +83,7 @@ function replayProblem(r, i) {
   for (const k of NUMERIC) if (!Number.isInteger(r[k]) || r[k] < 0) return `replay ${i + 1}: "${k}" must be a whole number ≥ 0, got ${JSON.stringify(r[k])}`;
   if (!Array.isArray(r.refusals)) return `replay ${i + 1}: "refusals" must be a list`;
   const bad = r.refusals.find(x => !x || !OUTCOMES.has(x.outcome));
-  if (bad) return `replay ${i + 1}: a refusal's outcome must be reuse, rewrite or abandon, got ${JSON.stringify(bad && bad.outcome)}`;
+  if (bad) return `replay ${i + 1}: a refusal's outcome must be reuse, rewrite, shell or abandon, got ${JSON.stringify(bad && bad.outcome)}`;
   if (r.guardAdded != null && !(Array.isArray(r.guardAdded) && r.guardAdded.every(k => typeof k === 'string')))
     return `replay ${i + 1}: "guardAdded" must be a list of violation keys, or null when not measured, got ${JSON.stringify(r.guardAdded)}`;
   if (r.radiusKind !== undefined && !KINDS.has(r.radiusKind)) return `replay ${i + 1}: "radiusKind" must be home or declared, got ${JSON.stringify(r.radiusKind)}`;
@@ -133,7 +133,7 @@ function judgeTask(name, before, after, effect, unitsMatch = true) {
   }
   // 2. A rewrite after a refusal.
   const rewrites = ra.reduce((s, r) => s + r.refusals.filter(x => x.outcome === 'rewrite').length, 0);
-  const outcomes = ['reuse', 'rewrite', 'abandon'].map(o => `${o} ${ra.reduce((s, r) => s + r.refusals.filter(x => x.outcome === o).length, 0)}`).join(' · ');
+  const outcomes = ['reuse', 'rewrite', 'shell', 'abandon'].map(o => `${o} ${ra.reduce((s, r) => s + r.refusals.filter(x => x.outcome === o).length, 0)}`).join(' · ');
   out.lines.push(`refusals    after: ${ra.reduce((s, r) => s + r.refusals.length, 0)} over ${ra.length} replays (${outcomes}) — counted, never summed into cost`);
   if (rewrites) {
     out.flags.push({ reopen: 'guard', why: 'REWRITE AFTER REFUSAL' });
