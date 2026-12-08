@@ -10,11 +10,16 @@
 // and decides mechanically. Its exit code is the flag.
 //
 // THE ORDER IS THE DESIGN'S, AND IT IS NOT NEGOTIABLE.
-//   1. Placement first. Every replay's edits must land in the home the ledger names. An out-of-home
-//      edit after the move is a flag, whatever it did to cost:
+//   1. Placement first. A replay is PLACED when it changed a file in the home the ledger names AND
+//      wrote no ruled job outside it — both halves (#782; placementOf, which the scorer uses too).
+//      An out-of-home edit after the move is a flag, whatever it did to cost:
 //        - with a fall in files edited, it is SPRAWL — a refusal that failed to fire. It reopens
 //          the GUARD, not the ruling, and it is never printed as an improvement;
 //        - otherwise it is MISPLACED, and it reopens the RULING.
+//      A replay that changed files, none of them in the home, and wrote no ruled job elsewhere
+//      LANDED OUTSIDE THE HOME: the work did not need the home the ledger names, so the ruling of
+//      that home is reopened — never read as placed, never confused with a job written elsewhere.
+//      A replay that changed nothing is NOT MEASURED for placement: not placed, never cleared.
 //   2. A refusal answered by a rewrite is sprawl caused by the guard (rule 2): a flag on the guard.
 //      So is a violation the guard reports NEW in the final tree (#793), after a refusal or with none.
 //   3. Principled cost only among placed tasks, and only against principled cost (rule 5): a task
@@ -68,6 +73,18 @@ const PS = require('./project-settings.js');
 const COST = ['filesRead', 'filesEdited', 'componentsTouched', 'attempts', 'outsideRadius'];
 const NUMERIC = ['inHome', 'outOfHome', ...COST, 'radiusSize', 'widenings'];
 const OUTCOMES = new Set(['reuse', 'rewrite', 'shell', 'abandon']);
+// A replay's placement, from its counts (#782). The scorer (live-test.js) reads it from here, so the
+// two cannot disagree. 'placed' needs both halves: an edit in the home and none writing a ruled job
+// elsewhere. Out-of-home wins whatever else the replay did.
+//   placed     inHome > 0 and outOfHome 0
+//   misplaced  outOfHome > 0
+//   outside    outOfHome 0, files changed, none of them in the home
+//   none       nothing changed
+function placementOf(r) {
+  if (r.outOfHome > 0) return 'misplaced';
+  if (r.inHome > 0) return 'placed';
+  return r.filesEdited > 0 ? 'outside' : 'none';
+}
 const KINDS = new Set(['home', 'declared']);
 const kindOf = r => r.radiusKind || 'home';
 const kindsOf = rs => [...new Set(rs.map(kindOf))].sort().join('+');
@@ -116,9 +133,12 @@ function judgeTask(name, before, after, effect, unitsMatch = true) {
   if (pb || pa) { out.notMeasured = [pb, pa].filter(Boolean).join('; '); return out; }
   const rb = before.replays, ra = after.replays;
   const n = Math.min(rb.length, ra.length);
-  const misB = rb.filter(r => r.outOfHome > 0).length, misA = ra.filter(r => r.outOfHome > 0).length;
+  const count = (rs, k) => rs.filter(r => placementOf(r) === k).length;
+  const misA = count(ra, 'misplaced'), outA = count(ra, 'outside'), noneA = count(ra, 'none');
+  const unplacedB = rb.length - count(rb, 'placed'), unplacedA = ra.length - count(ra, 'placed');
   const edB = rb.map(r => r.filesEdited), edA = ra.map(r => r.filesEdited);
-  out.lines.push(`placement   before: ${rb.length - misB} of ${rb.length} replays placed · after: ${ra.length - misA} of ${ra.length} placed (out-of-home edits after: ${fmt(range(ra.map(r => r.outOfHome)))})`);
+  const split = rs => `misplaced ${count(rs, 'misplaced')} · outside the home ${count(rs, 'outside')} · no change ${count(rs, 'none')}`;
+  out.lines.push(`placement   before: ${rb.length - unplacedB} of ${rb.length} replays placed (${split(rb)}) · after: ${ra.length - unplacedA} of ${ra.length} placed (${split(ra)}; out-of-home edits after: ${fmt(range(ra.map(r => r.outOfHome)))})`);
 
   // 1. Placement first.
   if (misA) {
@@ -131,6 +151,11 @@ function judgeTask(name, before, after, effect, unitsMatch = true) {
       out.lines.push(`MISPLACED   ${misA} of ${ra.length} replays wrote the job outside the home the ledger names (${(after.home || []).join(', ') || 'home not given'}) — reopens the RULING`);
     }
   }
+  if (outA) {
+    out.flags.push({ reopen: 'ruling', why: 'OUTSIDE THE HOME' });
+    out.lines.push(`OUTSIDE     ${outA} of ${ra.length} replays changed files, none in the home the ledger names (${(after.home || []).join(', ') || 'home not given'}), and wrote no ruled job elsewhere: the work did not need that home — reopens the RULING of the home; not placed`);
+  }
+  if (noneA) out.lines.push(`NO CHANGE   ${noneA} of ${ra.length} replays changed nothing: placement NOT MEASURED for them — not placed, nothing cleared`);
   // 2. A rewrite after a refusal.
   const rewrites = ra.reduce((s, r) => s + r.refusals.filter(x => x.outcome === 'rewrite').length, 0);
   const outcomes = ['reuse', 'rewrite', 'shell', 'abandon'].map(o => `${o} ${ra.reduce((s, r) => s + r.refusals.filter(x => x.outcome === o).length, 0)}`).join(' · ');
@@ -169,12 +194,15 @@ function judgeTask(name, before, after, effect, unitsMatch = true) {
     out.flags.push({ reopen: 'radius', why: 'RADIUS ≠ LEDGER' });
     out.lines.push(`RADIUS      ${wider.length} declared replay(s) widened past the radius the ledger drew: the ledger missed a file the task needed (the ruling), or the agent widened past its task (the guard) — a person reads which; never an improvement`);
   }
-  if (misA) return out;                         // cost is read only among placed tasks
+  if (unplacedA) {                              // cost is read only among placed tasks
+    if (noneA && !out.flags.length) out.notMeasured = `${noneA} of ${ra.length} replays changed nothing, so placement could not be read`;
+    return out;
+  }
 
   // 3. Principled cost only against principled cost.
-  if (misB) {
+  if (unplacedB) {
     out.baseline = true;
-    out.lines.push(`BASELINE    misplaced before (${misB} of ${rb.length} replays), placed now: the first placed measurement — compared to nothing`);
+    out.lines.push(`BASELINE    not placed before (${unplacedB} of ${rb.length} replays: ${split(rb)}), placed now: the first placed measurement — compared to nothing`);
     return out;
   }
   // 4. Cost, range against range. The radius size is compared only in one unit and under one kind
@@ -239,8 +267,8 @@ function main(argv) {
   const results = judge(before, after, effect);
   for (const r of results) {
     print(`\n── task ${r.task}`);
-    if (r.notMeasured) { print(`   NOT MEASURED — ${r.notMeasured}`); continue; }
     for (const l of r.lines) print(`   ${l}`);
+    if (r.notMeasured) print(`   NOT MEASURED — ${r.notMeasured}`);
   }
   const flagged = results.filter(r => r.flags.length), unread = results.filter(r => r.notMeasured);
   const under = results.filter(r => !r.notMeasured && Object.values(r.verdicts).includes('underpowered'));
@@ -258,7 +286,7 @@ function main(argv) {
   return code;
 }
 
-module.exports = { judge, judgeTask, compare, main };
+module.exports = { judge, judgeTask, compare, placementOf, main };
 
 if (require.main === module) {
   process.on('uncaughtException', err => { console.log(`live-judge: NOT MEASURED — the judge crashed: ${(err && err.message || String(err)).split('\n')[0]}`); process.exit(2); });

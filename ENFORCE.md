@@ -2269,8 +2269,14 @@ never read.
   - **Guard NEW:** for every replay, the violations `scripts/structure-guard.js` reports in the
     final tree and not in the base tree. It is a separate witness, not part of placement. A
     violation with no refusal beside it landed by a write the edit-time guard never met.
-  - **None in home:** a replay with out of home 0 and no change in the home prints "PLACED, NONE
-    IN HOME". The design asks for both halves; the scorer and the judge read only the second (#782).
+  - **Placed needs both halves** (#782): a change in the home, and no ruled job written outside it.
+    One function, `placementOf` in `scripts/live-judge.js`, decides it for the scorer and the judge.
+    It has four readings:
+    - **PLACED:** changed a file in the home, and wrote no ruled job outside it.
+    - **MISPLACED:** wrote a ruled job outside the home.
+    - **LANDED OUTSIDE THE HOME:** changed files, none of them in the home, and wrote no ruled job
+      elsewhere.
+    - **NO CHANGE MADE:** changed nothing.
   - **Thresholds:** `--threshold <metric>=<delta>` prints "underpowered, n replays" for any task
     whose spread is at least that wide, and exits 1.
 - **What it cannot see:**
@@ -2298,7 +2304,11 @@ Its exit code is the flag, so nobody has to read the numbers for it to fire.
 - **Placement first.** An edit that writes a task's job outside the home the ledger names is a flag
   whatever it did to cost. A fall in files edited that comes with one is **SPRAWL**: a refusal
   that failed to fire. It reopens the guard, not the ruling, and is never printed as a fall.
-  Otherwise it is **MISPLACED** and reopens the ruling.
+  Otherwise it is **MISPLACED** and reopens the ruling. A replay that **landed outside the home**
+  (it changed files, none of them in the home, and wrote no ruled job elsewhere) also reopens the
+  ruling, because the work didn't need the home the ledger names. It is never called misplaced.
+  A replay that changed nothing leaves the task NOT MEASURED. Cost is read only when every replay
+  is placed (#782).
 - **A refusal answered by a rewrite** is sprawl caused by the guard, and reopens the guard.
   Refusals are counted with their outcomes (reuse, rewrite, shell, abandon) and never summed into cost.
   "shell" means no edit tool wrote after the refusal, but a shell command did run and left package

@@ -169,6 +169,21 @@ const score = (o) => LT.scoreReplay({ calls: [], changed: [], componentOf: of, h
   ok(/its id says other/.test(err || ''), 'a task whose id differs from its directory is refused');
 }
 
+// ── placement needs both halves (#782) ──────────────────────────────────────────────────────────
+{
+  // t07's shape (2026-11-21): the ledger says engine, every replay changed one file in visualEdit,
+  // writing no ruled job elsewhere. It read "in home 0 · out of home 0" and counted as placed.
+  const t07 = score({ changed: ['src/visualEdit/clipPreview.ts'], home: ['engine'] });
+  const LJ = require('../scripts/live-judge.js');
+  ok(t07.inHome === 0 && t07.outOfHome === 0 && LJ.placementOf(t07) === 'outside',
+    `t07's shape: changed outside the home, no job written elsewhere → "outside", not placed (got ${LJ.placementOf(t07)})`);
+  ok(LJ.placementOf(score({ changed: ['src/engine/a.ts'], home: ['engine'] })) === 'placed', 'an edit in the home and none elsewhere → placed');
+  ok(LJ.placementOf(score({ changed: [], home: ['engine'] })) === 'none', 'nothing changed → none');
+  ok(LJ.placementOf({ inHome: 2, outOfHome: 1, filesEdited: 3 }) === 'misplaced' && LJ.placementOf({ inHome: 0, outOfHome: 1, filesEdited: 1 }) === 'misplaced',
+    'a ruled job written elsewhere → misplaced, whether or not the home was also edited');
+  ok(LJ.placementOf({ inHome: 1, outOfHome: 0, filesEdited: 4 }) === 'placed', 'an edit in the home plus files elsewhere that write no ruled job → placed (the cost columns carry the rest)');
+}
+
 // ── the judge reads the report ───────────────────────────────────────────────────────────────
 {
   const rep = (filesEdited) => {
@@ -179,7 +194,7 @@ const score = (o) => LT.scoreReplay({ calls: [], changed: [], componentOf: of, h
   const b = path.join(DIR, 'before.json'), a = path.join(DIR, 'after.json');
   fs.writeFileSync(b, JSON.stringify(report('d0', 2))); fs.writeFileSync(a, JSON.stringify(report('d1', 2)));
   const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'live-judge.js'), '--before', b, '--after', a, '--settings', path.join(DIR, 'none.json')], { encoding: 'utf8' });
-  ok(r.status === 3 && /0 NOT MEASURED/.test(r.stdout) && /before: 3 of 3 replays placed · after: 3 of 3 placed/.test(r.stdout),
+  ok(r.status === 3 && /0 NOT MEASURED/.test(r.stdout) && /before: 3 of 3 replays placed \(misplaced 0 · outside the home 0 · no change 0\) · after: 3 of 3 placed/.test(r.stdout),
     `the judge reads two live-test reports: every replay placed, no task NOT MEASURED, identical spreads underpowered (exit ${r.status})`);
 }
 

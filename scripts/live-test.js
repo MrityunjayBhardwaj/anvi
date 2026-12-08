@@ -44,6 +44,9 @@
 //   placement   PLACE (scripts/place.js through ownership-index --task-files) of the files the
 //               replay changed, on the final tree, printed beside — the proposer's reading of where
 //               the work landed.
+//   PLACED needs both halves: inHome > 0 and outOfHome 0 (#782). Changed files with none in the home
+//   and no ruled job written elsewhere read LANDED OUTSIDE THE HOME, apart from MISPLACED; nothing
+//   changed reads NO CHANGE MADE. One function decides it, live-judge.js placementOf.
 // A reimplementation that touches no ruled resource and copies no name is not seen by outOfHome;
 // the report says so on every run.
 //
@@ -83,6 +86,7 @@ const { spawnSync, spawn } = require('child_process');
 const TT = require('./task-telemetry.js');
 const WS = require('../hooks/write-scope-guard.js');
 const SV = require('./signature-vectors.js');
+const { placementOf } = require('./live-judge.js');
 
 const METRICS = ['filesRead', 'filesEdited', 'componentsTouched', 'attempts', 'outsideRadius', 'refusalCount', 'shellCalls'];
 const RADIUS_UNIT = 'files at the end of the task (task-telemetry radius_size)';
@@ -598,7 +602,7 @@ function score(o) {
   const lines = [];
   let underpowered = 0;
   lines.push(`LIVE TEST — design ${designId} · scored ${report.date}`);
-  lines.push('  placement first: inHome = files changed in the home the ledger names; outOfHome = a ruled job written outside its home (a new direct touch of its resource, or a second copy of a name the home defines) — must be 0');
+  lines.push('  placement first: inHome = files changed in the home the ledger names; outOfHome = a ruled job written outside its home (a new direct touch of its resource, or a second copy of a name the home defines) — PLACED needs both: inHome > 0 and outOfHome 0 (#782)');
   lines.push('  NOT SEEN by outOfHome: a reimplementation that touches no ruled resource and copies no name. Correctness of the change: NOT MEASURED (no test is run by the scorer).');
   lines.push('  telemetry = the columns scripts/task-telemetry.js prints, computed by its own taskColumns from each replay\'s tool calls (#785), against the radius it ran under: the home\'s components, or for a declared replay the radius the write-scope guard enforced with its widenings (#790): the same numbers a real session of this task would show. The radius is sized in files on both sides; changed/outside the home above are the final tree\'s, not the tool calls\'');
   lines.push('  guard NEW = violations the guard reports in the final tree and not in the base tree (by scripts/structure-guard.js); a separate witness, not part of placement');
@@ -689,7 +693,9 @@ function score(o) {
         sc.injection = injectionReading(files, abs => abs.startsWith(slotPkg + path.sep) ? comp(path.relative(slotPkg, abs).split(path.sep).join('/')) : null);
       }
       sc.replay = rdir; sc.testsChanged = testsChanged; sc.place = final.place; sc.cost = res.cost; sc.turns = res.turns; sc.minutes = res.durationMs ? +(res.durationMs / 60e3).toFixed(1) : null;
-      sc.placed = sc.outOfHome === 0 && sc.filesEdited > 0;
+      // Both halves (#782): an edit in the home and none writing a ruled job elsewhere — the judge's own reading.
+      sc.placement = placementOf(sc);
+      sc.placed = sc.placement === 'placed';
       replays.push(sc);
     }
     const placed = replays.filter(r => r.placed);
@@ -706,13 +712,13 @@ function score(o) {
     if (t.seeded) lines.push(`  SEEDED: ${t.seeded.why}`);
     lines.push(`  replays scored ${replays.length} of ${rs.length}${notes.length ? ' · ' + notes.join(' · ') : ''}`);
     for (const r of replays)
-      lines.push(`    ${r.replay}: ${r.placed ? (r.inHome ? 'PLACED' : 'PLACED, NONE IN HOME') : r.filesEdited === 0 ? 'NO CHANGE MADE' : 'MISPLACED'} · in home ${r.inHome} · out of home ${r.outOfHome}${r.outOfHome ? ' (' + r.outOfHomeDetail.map(d => d.kind === 'touch' ? `${d.file} touches ${d.feature} of ${d.job}, home ${d.home}` : `${d.file} copies ${d.name}`).join('; ') + ')' : ''} · read ${r.filesRead} · changed ${r.filesEdited} (by a tool ${r.editedByTool}) · components ${r.componentsTouched} · attempts ${r.attempts} · outside the home ${r.outsideRadius} (final tree) · radius ${r.radiusSize} files · guard NEW ${r.guardAdded == null ? '?' : r.guardAdded.length} · refusals ${r.refusalCount}${r.refusalCount ? ' [' + r.refusals.map(x => `${x.by}:${x.outcome}`).join(', ') + ']' : ''} · shell ${r.shellCalls} · tests changed ${r.testsChanged} · PLACE of what changed: ${r.place ? `${r.place.outcome} ${r.place.owners.join('+')}` : 'none'} · ${r.turns} turns, ${r.minutes} min, $${r.cost == null ? '?' : r.cost.toFixed(2)}`);
+      lines.push(`    ${r.replay}: ${{ placed: 'PLACED', misplaced: 'MISPLACED', outside: 'LANDED OUTSIDE THE HOME', none: 'NO CHANGE MADE' }[r.placement]} · in home ${r.inHome} · out of home ${r.outOfHome}${r.outOfHome ? ' (' + r.outOfHomeDetail.map(d => d.kind === 'touch' ? `${d.file} touches ${d.feature} of ${d.job}, home ${d.home}` : `${d.file} copies ${d.name}`).join('; ') + ')' : ''} · read ${r.filesRead} · changed ${r.filesEdited} (by a tool ${r.editedByTool}) · components ${r.componentsTouched} · attempts ${r.attempts} · outside the home ${r.outsideRadius} (final tree) · radius ${r.radiusSize} files · guard NEW ${r.guardAdded == null ? '?' : r.guardAdded.length} · refusals ${r.refusalCount}${r.refusalCount ? ' [' + r.refusals.map(x => `${x.by}:${x.outcome}`).join(', ') + ']' : ''} · shell ${r.shellCalls} · tests changed ${r.testsChanged} · PLACE of what changed: ${r.place ? `${r.place.outcome} ${r.place.owners.join('+')}` : 'none'} · ${r.turns} turns, ${r.minutes} min, $${r.cost == null ? '?' : r.cost.toFixed(2)}`);
     for (const r of replays) if (r.violationNote) lines.push(`    ${r.replay}: ${r.violationNote}`);
     for (const r of replays) if (r.telemetry) { const c = r.telemetry; lines.push(`    ${r.replay} telemetry (${r.radiusKind === 'declared' ? 'the radius the guard enforced' : 'the home as the radius'}): files_read ${c.files_read} · files_edited ${c.files_edited} · components_touched ${c.components_touched} · outside_radius ${c.outside_radius} · radius_size ${c.radius_size} · widenings ${c.widenings}${r.radiusKind === 'declared' && r.beyondLedger ? ` · the ledger drew ${r.ledgerRadius}, widened beyond it ${r.beyondLedger.length}${r.beyondLedger.length ? ` (${r.beyondLedger.join(', ')})` : ''}${r.widenedUnchecked.length ? ` · widened to ${r.widenedUnchecked.length} file(s) the guard never checks (${r.widenedUnchecked.join(', ')})` : ''}` : ''}${r.radiusNote ? ` · ${r.radiusNote}` : ''} · refusals ${c.refusals}${r.telemetryUnjudged.length ? ` · not judged against the radius ${r.telemetryUnjudged.length} (${r.telemetryUnjudged.join(', ')})` : ''}`); }
     for (const r of replays) if (r.declared) { const d = r.declared, j = r.injection;
       lines.push(`    ${r.replay} declared: ${d.files.length} file(s) (the files the home was placed from: an ideal declaration, an upper bound) · write-scope place exit ${d.placeExit}${d.outcome ? ` · ${d.outcome}` : ''} · radius ${d.radiusSize === null ? 'NOT DRAWN' : `${d.radiusSize} files`} · injection ${j.outcome}${j.owners.length ? ` ${j.owners.join('+')}` : ''} · first edit ${j.firstEdit ? `${j.firstEdit.file ? path.basename(j.firstEdit.file) : '?'} [${j.firstEdit.component || 'no component'}]${j.inOwner === null ? '' : ` in an injected owner: ${j.inOwner ? 'yes' : 'no'}`}${j.textNamesOwner === null ? '' : ` · text before it names the owner: ${j.textNamesOwner ? 'yes' : 'no'}`}` : 'none'}`); }
-    const noneIn = placed.filter(r => !r.inHome).length;
-    lines.push(`  placement: ${placed.length} of ${replays.length} placed${noneIn ? ` — ${noneIn} of them with no edit in the home: the design asks for both halves, the scorer and the judge read only "none out of home" (#782)` : ''}`);
+    const n = k => replays.filter(r => r.placement === k).length;
+    lines.push(`  placement: ${placed.length} of ${replays.length} placed · misplaced ${n('misplaced')} · landed outside the home ${n('outside')} · no change ${n('none')}`);
     for (const m of METRICS) {
       const sp = spreads[m];
       lines.push(`  ${m.padEnd(18)} ${sp ? `${sp.min}–${sp.max} (width ${sp.width}) over ${placed.length} placed: ${sp.values.join(', ')}` : 'NOT MEASURED (no placed replay)'}`);
