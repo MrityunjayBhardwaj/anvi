@@ -121,11 +121,28 @@ console.log('\nREFUSALS — an outcome column, never a cost');
   ok(/"guardAdded" must be a list of violation keys/.test(bad.out), 'a malformed reading is not measured, never read as a count');
 }
 
+console.log('\nPLACED NEEDS BOTH HALVES (#782)');
+{
+  // t07's shape: every replay changed a file, none in the home, and wrote no ruled job elsewhere.
+  const outside = [rep({ inHome: 0, filesEdited: 1 }), rep({ inHome: 0, filesEdited: 1 }), rep({ inHome: 0, filesEdited: 1 })];
+  const o = runJ(report('d0', { t1: { replays: steady } }), report('d1', { t1: { home: ['engine'], replays: outside } }), ruled(5));
+  ok(o.code === 1 && /after: 0 of 3 placed \(misplaced 0 · outside the home 3 · no change 0/.test(task(o.out, 't1'))
+     && /OUTSIDE\s+3 of 3 replays changed files, none in the home the ledger names \(engine\)/.test(task(o.out, 't1')) && /REOPEN THE RULING:\s+t1/.test(o.out),
+     `in home 0 and out of home 0 is not placed: "outside the home", the ruling of the home reopened (got ${o.code})`);
+  ok(!/MISPLACED/.test(task(o.out, 't1')), 'and it is never called MISPLACED: no job was written elsewhere');
+  const none = runJ(report('d0', { t1: { replays: steady } }), report('d1', { t1: { replays: [rep({ inHome: 0, filesEdited: 0 }), rep(), rep()] } }), ruled(5));
+  ok(none.code === 2 && /NO CHANGE\s+1 of 3 replays changed nothing/.test(task(none.out, 't1')) && /NOT MEASURED — 1 of 3 replays changed nothing/.test(task(none.out, 't1')),
+     `a replay that changed nothing: placement NOT MEASURED, nothing cleared, the lines still printed (got ${none.code})`);
+  const back = runJ(report('d0', { t1: { replays: outside } }), report('d1', { t1: { replays: steady } }), ruled(5));
+  ok(back.code === 0 && /BASELINE\s+not placed before \(3 of 3 replays: misplaced 0 · outside the home 3/.test(task(back.out, 't1')),
+     `outside the home before, placed now: a BASELINE, compared to nothing (got ${back.code})`);
+}
+
 console.log('\nTHE FIRST PLACED MEASUREMENT IS A BASELINE');
 {
   const r = runJ(report('d0', { t1: { replays: [rep({ filesEdited: 1, outOfHome: 1 }), rep({ filesEdited: 1, outOfHome: 1 }), rep({ filesEdited: 1 })] } }),
                  report('d1', { t1: { replays: [rep({ filesEdited: 4 }), rep({ filesEdited: 5 }), rep({ filesEdited: 4 })] } }));
-  ok(r.code === 0 && /BASELINE\s+misplaced before \(2 of 3 replays\), placed now/.test(task(r.out, 't1')), `misplaced before, placed now at a higher file count: BASELINE, not a regression, exit 0 (got ${r.code})`);
+  ok(r.code === 0 && /BASELINE\s+not placed before \(2 of 3 replays: misplaced 2 · outside the home 0 · no change 0\), placed now/.test(task(r.out, 't1')), `misplaced before, placed now at a higher file count: BASELINE, not a regression, exit 0 (got ${r.code})`);
   ok(!/RISE/.test(r.out), 'and no rise is printed');
 }
 
