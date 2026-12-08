@@ -2169,9 +2169,12 @@ the store with their frame: instrument, date, design id, the commit measured, th
   extractor's findings (`ownership-index.js --findings`, with `--package`) and the duplication
   reading are entries of their own: a fall in coupling with no fall in duplication is suspect.
 - **Writes** `report.txt` and `figures.json` to
-  `~/.anvideck/projects/<project>/instances/structure-instruments/<date>-<ref>-<design id>/`
-  (`--store` to put it elsewhere, `--dry-run` for none); a second run the same day lands beside the
-  first, never over it.
+  `~/.anvideck/projects/<project>/instances/structure-instruments/<date>-<commit>-<design id>/`
+  (`--store` to put it elsewhere, `--dry-run` for none). `<commit>` is the measured commit's first
+  12 characters whenever the run knows it (`--ref`, or a checkout), so `--ref origin/main` is
+  filed under the commit it pointed at, not under `origin-main`; with `--subject-ref` it is that
+  label. `figures.json` carries `commit` too (null for a label). A second run the same day at the
+  same commit lands beside the first (`-2`), never over it.
 - **Scheduling — documented, not installed.** Measure the default branch through an archive, never
   a working tree. A monthly cron line (first of the month, 06:00):
 
