@@ -280,6 +280,35 @@ function leaveOneOut(sig, design, opts) {
   return { rows, n, k: k('ruled'), kSeeded: k('seeded'), kRaw: weighted ? k('raw') : null, sole, unbuilt: rows.filter(r => !r.built).length };
 }
 
+// Where a placed task's files sit against the home it was placed in (#796, ruled 2026-12-09).
+// The class is ruled code, never a directory, so a duplicate of one owner's job sitting in another
+// component reads HOME on the owner it belongs to; the duplication is then the file sitting
+// outside that home, and it is said here, not as "near two owners". A file that is itself a member
+// of a ruled job homed where it sits is not misplaced: the placement disagrees with a ruling, and
+// that is said apart. Read only for HOME and SPLIT; the other outcomes name no home (null).
+function whereFilesSit(p, files, sig, perJob) {
+  const homes = p.outcome === 'home' ? [p.home] : p.outcome === 'split' ? p.split.map(s => s.owner) : null;
+  if (!homes) return null;
+  const rows = files.map(file => {
+    const s = sig.get(file);
+    if (!s) return { file, component: null, sits: 'not in the program' };
+    if (homes.includes(s.component)) return { file, component: s.component, sits: 'in the home' };
+    const ruled = (perJob || []).find(j => j.home === s.component && j.files.includes(file));
+    return ruled ? { file, component: s.component, sits: 'ruled elsewhere', job: ruled.id } : { file, component: s.component, sits: 'misplaced' };
+  });
+  const n = k => rows.filter(r => r.sits === k).length;
+  return { homes, rows, inHome: n('in the home'), misplaced: n('misplaced'), ruledElsewhere: n('ruled elsewhere'), notInProgram: n('not in the program') };
+}
+function whereLines(w) {
+  if (!w) return ['  where the files sit: not read — the outcome names no home'];
+  const out = [`  where the files sit: ${w.rows.length} file${w.rows.length === 1 ? '' : 's'} · ${w.inHome} in the placed home (${w.homes.join(' + ')}) · ${w.misplaced} misplaced · ${w.ruledElsewhere} in a ruled home elsewhere${w.notInProgram ? ` · ${w.notInProgram} not in the program` : ''}`];
+  for (const r of w.rows) {
+    if (r.sits === 'misplaced') out.push(`  MISPLACED: ${r.file} sits in ${r.component}, outside its home ${w.homes.join(' + ')}`);
+    if (r.sits === 'ruled elsewhere') out.push(`  RULED ELSEWHERE: ${r.file} is a member of ${r.job}, ruled to ${r.component} — the placement disagrees with that ruling`);
+  }
+  return out;
+}
+
 // The judgment of a leave-one-out count against the ruled floor.
 function judge(k, n, { minRate, minJobs }) {
   if (minJobs == null || minRate == null) return { verdict: 'not judged', line: `${k} of ${n} — NOT JUDGED: the floor is not ruled` };
@@ -352,4 +381,4 @@ function viewLines(p, indent = '    ') {
   return out;
 }
 
-module.exports = { placeOpts, ownersOf, taskVector, viewReading, place, leaveOneOut, judge, blend, describe, viewLines, meanDistance, spreadOf, spreadFactors, SEED_KINDS };
+module.exports = { placeOpts, ownersOf, taskVector, viewReading, place, whereFilesSit, whereLines, leaveOneOut, judge, blend, describe, viewLines, meanDistance, spreadOf, spreadFactors, SEED_KINDS };
