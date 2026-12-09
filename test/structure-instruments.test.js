@@ -101,10 +101,10 @@ console.log('\nA RUN — figures beside the frame and the controls, written to t
   ok(/CONTROL \(component labels shuffled, sizes kept, 10 draws, seed 11\)/.test(r.out), 'component figures print beside the shuffled-label control');
   ok(/CONTROL\s+borrowed: NOT ASKED/.test(r.out), 'with no reference project, the borrowed control says NOT ASKED');
   const runs = fs.readdirSync(store);
-  ok(runs.length === 1 && runs[0] === `${new Date().toISOString().slice(0, 10)}-abc1234-${B.designId}`, `one run directory, named by date, ref and design (got ${runs.join(', ')})`);
+  ok(runs.length === 1 && runs[0] === `${new Date().toISOString().slice(0, 10)}-abc1234-${B.designId}`, `one run directory, named by date, the --subject-ref label and design (got ${runs.join(', ')})`);
   const F = JSON.parse(fs.readFileSync(path.join(store, runs[0], 'figures.json'), 'utf8'));
   const report = fs.readFileSync(path.join(store, runs[0], 'report.txt'), 'utf8');
-  ok(F.designId === B.designId && F.measured === 'abc1234' && /^[0-9a-f]{12}$/.test(F.settings.id) && F.guard.modules === 6, 'figures.json carries the design id, the ref, the settings id and the guard\'s counts');
+  ok(F.designId === B.designId && F.measured === 'abc1234' && F.commit === null && /^[0-9a-f]{12}$/.test(F.settings.id) && F.guard.modules === 6, 'figures.json carries the design id, the ref, the settings id and the guard\'s counts');
   ok(F.instruments['graph-structure'].figures.edgeClasses.undeclared === 1 && F.instruments['graph-structure'].figures.randomControls.dag.median >= 0, 'and the figures with their controls');
   ok(report.includes('PROPAGATION COST') && report.includes(F.designId), 'report.txt is the printed report');
   const again = run([...common, '--baseline', baseline, '--store', store]);
@@ -215,6 +215,56 @@ console.log('\nTHE BORROWED CONTROL — said, whatever happens');
     ok(/CONTROL\s+borrowed: demo\/ref\/src @ not a git checkout · 2 files · 1 edges · 0 of 1 relative imports unresolved · borrowed/.test(r2.out), 'with TypeScript, the borrowed control prints its name, ref and size, labelled borrowed');
     ok(/borrowed \(demo\/ref\)\s+2\s+1\s+0\.50/.test(r2.out), 'and its figures beside the measured ones');
   }
+}
+
+console.log('\nA RUN ON A REF — filed under the commit it measured, not the ref\'s name (#775)');
+{
+  // A git checkout with two commits whose graphs match (the second changes a comment only), so one
+  // baseline serves both; origin/main and feat point at different commits.
+  const REPO = path.join(DIR, 'repo');
+  const PK = path.join(REPO, 'pkg');
+  const g = (...a) => { const r = spawnSync('git', ['-C', REPO, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' }); return r.stdout.trim(); };
+  put('repo/pkg/src/low/b.ts', 'export const b = 1;\n');
+  put('repo/pkg/src/mid/a.ts', "import { b } from '../low/b';\nexport const a = b;\n");
+  g('init', '-q'); g('add', '.'); g('commit', '-qm', 'one');
+  const one = g('rev-parse', 'HEAD');
+  g('update-ref', 'refs/remotes/origin/main', one);
+  put('repo/pkg/src/low/b.ts', '// two\nexport const b = 1;\n');
+  g('commit', '-qam', 'two');
+  const two = g('rev-parse', 'HEAD');
+  g('branch', 'feat', two);
+  const EX = put('line-extractor.js', [
+    "const fs = require('fs'), path = require('path');",
+    "module.exports = { create: pkgDir => ({ id: 'lines@1', configFiles: [], edges(rel, content) {",
+    '  const out = [];',
+    "  for (const m of content.matchAll(/^import\\b[^'\"]*from\\s+['\"](\\.[^'\"]+)['\"]/gm)) {",
+    "    const t = path.posix.join(path.posix.dirname(rel), m[1]) + '.ts';",
+    '    if (fs.existsSync(path.join(pkgDir, t))) out.push([t, false]);',
+    '  }',
+    '  return { edges: out, unresolved: 0 };',
+    '} }) };',
+  ].join('\n'));
+  const pd = put('pkg-design.json', { ...DESIGN, excludes: [] });
+  const pb = path.join(DIR, 'pkg-baseline.json');
+  const wb = spawnSync(process.execPath, [GUARD, '--design', pd, '--package', PK, '--extractor', EX, '--ref', 'origin/main', '--write-baseline', pb], { encoding: 'utf8' });
+  ok(wb.status === 0, `fixture: the guard wrote a baseline of the package at origin/main (exit ${wb.status}${wb.status ? `: ${wb.stdout}${wb.stderr}` : ''})`);
+  const store = path.join(DIR, 'store-ref');
+  const pkgArgs = ref => ['--project', 'demo', '--design', pd, '--baseline', pb, '--package', PK, '--extractor', EX, '--ref', ref, '--settings', settings, '--store', store];
+  const day = new Date().toISOString().slice(0, 10);
+  const designId = JSON.parse(fs.readFileSync(pb, 'utf8')).designId;
+  const r1 = run(pkgArgs('origin/main'));
+  ok(r1.code === 0, `--ref origin/main: exit 0 (got ${r1.code}${r1.code ? `: ${r1.out.split('\n').slice(0, 3).join(' | ')}` : ''})`);
+  ok(new RegExp(`measured\\s+origin/main ${one.slice(0, 12)} · `).test(r1.out), 'the report still names the ref beside the commit');
+  const r2 = run(pkgArgs('feat'));
+  ok(r2.code === 0, `--ref feat, the same day at another commit: exit 0 (got ${r2.code})`);
+  const runs = fs.existsSync(store) ? fs.readdirSync(store).sort() : [];
+  const want = [one, two].map(c => `${day}-${c.slice(0, 12)}-${designId}`).sort();
+  ok(runs.join() === want.join(), `two refs the same day: two directories, each named by its commit (got ${runs.join(', ')}; want ${want.join(', ')})`);
+  ok(!runs.some(d => /origin|feat/.test(d)), 'no directory carries a ref\'s name');
+  const F1 = JSON.parse(fs.readFileSync(path.join(store, `${day}-${one.slice(0, 12)}-${designId}`, 'figures.json'), 'utf8'));
+  ok(F1.commit === one.slice(0, 12) && F1.measured === `origin/main ${one.slice(0, 12)}`, 'figures.json carries the commit and the ref it was reached by');
+  const r3 = run(pkgArgs('origin/main'));
+  ok(r3.code === 0 && fs.readdirSync(store).includes(`${day}-${one.slice(0, 12)}-${designId}-2`), 'the same commit again lands beside the first, never over it');
 }
 
 console.log('\nARGUMENTS — refused, never ignored');

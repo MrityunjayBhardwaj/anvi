@@ -40,6 +40,7 @@
 //   node scripts/structure-instruments.js --project <name> --design <design.json> --baseline <baseline.json>
 //        (--graph <depcruise.json> | --package <dir> [--ref <git ref>] [--extractor <module>] [--typescript <dir>])
 //        [--subject-ref <label>]          the commit measured; derived from --ref or the checkout when it can be
+//                                         (the run directory is named by that commit when derived, else by the label)
 //        [--moves <moves.json>]...        a reassignment { "<file under root>": "<component>" }: its predicted effect
 //        [--borrowed <pkg dir> --borrowed-root <dir> [--borrowed-name <label>] [--borrowed-exclude <s>]...]
 //        [--telemetry-since <ISO> [--telemetry-until <ISO>]]   the sessions in a window (task-telemetry)
@@ -564,14 +565,16 @@ function main(argv, { now = new Date() } = {}) {
   const why = R.notMeasured(graph);
   if (why) return finish(stop(why));
 
-  // The commit measured.
-  let subject = args['subject-ref'];
-  if (!subject && at) subject = `${at.ref} ${at.sha.slice(0, 12)}`;
+  // The commit measured. `commit` is set only when the run itself knows the commit (a --ref or a
+  // checkout); a --subject-ref is a label the caller gives, and is used as given (#775).
+  let subject = args['subject-ref'], commit = null;
+  if (!subject && at) { commit = at.sha.slice(0, 12); subject = `${at.ref} ${commit}`; }
   if (!subject && args.package) {
     const top = git(args.package, 'rev-parse', '--show-toplevel');
     if (top) {
       const dirty = git(args.package, 'status', '--porcelain', '--', '.');
-      subject = `${git(args.package, 'rev-parse', 'HEAD').slice(0, 12)} (working tree${dirty ? ', UNCOMMITTED CHANGES' : ', clean'})`;
+      commit = git(args.package, 'rev-parse', 'HEAD').slice(0, 12);
+      subject = `${commit} (working tree${dirty ? ', UNCOMMITTED CHANGES' : ', clean'})`;
     }
   }
   if (!subject) return finish(stop('cannot tell which commit was measured — name it with --subject-ref <ref> (an archive or a graph file carries no commit)'));
@@ -626,13 +629,16 @@ function main(argv, { now = new Date() } = {}) {
   if (args['dry-run']) { print('written     nothing (--dry-run)'); return finish(0); }
   const base = args.store ? path.resolve(args.store) : path.join(storeProjectsRoot(), args.project, 'instances', 'structure-instruments');
   const slug = s => String(s).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-  let dir = path.join(base, `${date.slice(0, 10)}-${slug(subject.split(' ')[0])}-${designId}`);
-  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(base, `${date.slice(0, 10)}-${slug(subject.split(' ')[0])}-${designId}-${n}`);
+  // Named by the commit when the run knows it, so a ref's name (origin/main) never stands in for
+  // what it pointed at; otherwise by the label the caller gave.
+  const stem = `${date.slice(0, 10)}-${commit || slug(subject.split(' ')[0])}-${designId}`;
+  let dir = path.join(base, stem);
+  for (let n = 2; fs.existsSync(dir); n++) dir = path.join(base, `${stem}-${n}`);
   print(`written     ${dir}/report.txt · figures.json`);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'report.txt'), lines.join('\n') + '\n');
   fs.writeFileSync(path.join(dir, 'figures.json'), JSON.stringify({
-    instrument: INSTRUMENT, date, project: args.project, measured: subject, graphSource: builtBy, designId,
+    instrument: INSTRUMENT, date, project: args.project, measured: subject, commit, graphSource: builtBy, designId,
     design: path.resolve(args.design), baseline: { file: path.resolve(args.baseline), measured },
     settings: { id: settings.id, file: settings.file }, guard: { modules: guard.modules, edges: guard.edges, exit: guard.status },
     instruments: results,
