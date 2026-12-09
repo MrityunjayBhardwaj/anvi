@@ -113,7 +113,7 @@ function radiusText(rec) {
   const r = rec.radius || {};
   const lines = [];
   for (const j of r.jobs || []) {
-    lines.push(`    job ${j.id} (home ${j.home})${(j.doors || []).length ? `, doors ${j.doors.join(', ')}` : ', no door ruled'}: ${(j.files || []).join(', ') || '(no member file)'}`);
+    lines.push(`    job ${j.id} (home ${j.home})${(j.doors || []).length ? `, doors ${j.doors.join(', ')}` : ', no door ruled'}: ${(j.files || []).join(', ') || `(no member file${j.why ? `: ${j.why}` : ''})`}`);
     if ((j.outsideHome || []).length) lines.push(`      of which outside ${j.home} (direct touchers of the job's resources — second homes, in the radius so the task can remove them): ${j.outsideHome.join(', ')}`);
   }
   for (const d of r.doorCallers || []) lines.push(`    callers of changed door ${d.door}: ${(d.files || []).join(', ') || '(none)'}`);

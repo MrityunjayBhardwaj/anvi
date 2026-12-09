@@ -90,7 +90,7 @@ function radiusFor({ p, sig, design, task, ix, changesDoors, pkgDir }) {
   // A member is any direct toucher, so a second home of the job is a member too: it is printed
   // apart (outside the home), never dropped — editing it may be the task's way of removing it.
   const ruledJobs = Object.fromEntries(all.ruled.map(j => { const files = memberFiles(j);
-    return [j.id, { home: j.home, doors: [...j.doors].sort(), files, outsideHome: files.filter(f => compOf(f) !== j.home) }]; }));
+    return [j.id, { home: j.home, doors: [...j.doors].sort(), files, outsideHome: files.filter(f => compOf(f) !== j.home), ...(files.length ? {} : { why: SV.memberlessWhy(j, rows) }) }]; }));
   const ids = p.outcome === 'home' ? (p.job ? [p.job] : []) : p.outcome === 'split' ? p.split.map(s => s.job).filter(Boolean) : [];
   const jobs = ids.map(id => ({ id, ...ruledJobs[id] }));
   const notes = [];

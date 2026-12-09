@@ -262,7 +262,7 @@ function smells({ design, ownership }) {
     const { members, missingDoors } = SV.jobMembers(sigOf(compOf), j, resources);
     const beyond = {};
     for (const m of members) if (m.component !== j.home) (beyond[m.component] = beyond[m.component] || []).push(m.file);
-    return { job: j.id, home: j.home, members: members.map(m => m.file).sort(), beyond, missingDoors };
+    return { job: j.id, home: j.home, members: members.map(m => m.file).sort(), beyond, missingDoors, ...(members.length ? {} : { why: SV.memberlessWhy(j, resources) }) };
   });
   const realComp = files.map(t => t.component);
   const envy = envyOf(realComp);
@@ -525,7 +525,7 @@ function main(argv) {
     for (const j of sm.shotgun) {
       const b = Object.entries(j.beyond).sort((x, y) => x[0] < y[0] ? -1 : 1);
       print(`    ${j.job.padEnd(28)} home ${j.home.padEnd(10)} members ${String(j.members.length).padStart(3)} · beyond: ${b.length ? b.map(([c, fs]) => `${c} ${fs.length}`).join(', ') : 'none'}` +
-        `${j.missingDoors.length ? ` · door file not in the corpus: ${j.missingDoors.join(', ')}` : ''}${j.members.length ? '' : ' · NO MEMBER FILE (nothing touches its resources directly)'}`);
+        `${j.missingDoors.length ? ` · door file not in the corpus: ${j.missingDoors.join(', ')}` : ''}${j.members.length ? '' : ` · NO MEMBER FILE (${j.why})`}`);
     }
     print('');
     print(`  DIVERGENT CHANGE — files that are members of two or more ruled jobs: ${sm.divergent.length} (per file: the index names the resources a file touches, not which export touches them)`);

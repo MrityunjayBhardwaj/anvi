@@ -688,7 +688,7 @@ function placeReport({ print, sig, design, settings, task, args, json, weights, 
     print('');
     print(`LEAVE-ONE-OUT — each ruled job held out and placed from its own signature; recovered = HOME on its ruled home`);
     for (const r of lo.rows) {
-      if (!r.built) { print(`  ${r.id}: NOT BUILT — no member file (counted in the denominator, not recovered)`); continue; }
+      if (!r.built) { print(`  ${r.id}: NOT BUILT — no member file: ${r.why} (counted in the denominator, not recovered)`); continue; }
       const nearest = x => { const v = x.place.views.find(w => w.view === x.place.lead); return v && v.ds ? `; ${v.view} ${v.ds.slice(0, 2).map(d => `${d.owner}${d.source === 'seed' ? '*' : ''} ${Math.max(0, d.d).toFixed(3)}`).join(', ')}` : ''; };
       const s = x => `${x.recovered ? 'recovered' : 'not recovered'} (${x.outcome}${x.placed ? ` ${x.placed}` : ''}${nearest(x)}; its home has ${x.homeHas === 'nothing' ? 'no prototype' : x.homeHas === 'seed' ? 'a seed' : 'other ruled jobs'})`;
       print(`  ${r.id} (ruled home ${r.home}): ruled prototypes — ${s(r.ruled)} · with seeds — ${s(r.seeded)}`);
@@ -781,6 +781,12 @@ function main(argv) {
   print(`  tool        ownership-index.js (spike, #647) · TypeScript ${T.ts.version} from ${T.from}`);
   print(`  package     ${pkgDir} · ${ix.made.config ? `tsconfig ${ix.made.config}` : 'no tsconfig: read as JavaScript (allowJs)'}`);
   print(`  design      ${args.design} — id ${R.designId(design)}`);
+  // Read from the design alone, on every run and every time, including none (#797).
+  const rr = SV.rowReadings(SV.jobsOf(design));
+  print(`  job rows    ${plural(rr.ruled, 'ruled job')} · ${rr.cannot.length} cannot have a member file from the row alone · ${rr.labelled.length} carry a label resource that adds nothing`);
+  for (const c of rr.cannot) print(`    ${c.id}: ${c.why}`);
+  for (const l of rr.labelled) print(`    ${l.id}: ${l.labels.join(', ')} ${l.labels.length === 1 ? 'is a label' : 'are labels'}, not <file>#<name> or <pkg>#<member> — ${l.labels.length === 1 ? 'it adds' : 'they add'} nothing to the job`);
+  print(`  label rows  ${rr.labelRows.length} resource row${rr.labelRows.length === 1 ? '' : 's'} of module state or syntax named by a label, not <file>#<name> or <pkg>#<member>, so no file's features can name ${rr.labelRows.length === 1 ? 'it' : 'them'} (as a job's resource or a seed)${rr.labelRows.length ? `: ${rr.labelRows.join(', ')}` : ''}`);
   if (wantSignatures) print('  ' + PS.headline(settings).trimStart());
   print(`  date        ${new Date().toISOString().slice(0, 10)}`);
   print(`  corpus      ${plural(ix.corpusRel.length, 'script file')} listed; ${ix.files.length} in the program; ${ix.identifiers} references resolved`);
