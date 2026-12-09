@@ -83,9 +83,39 @@ console.log('\nARITHMETIC — runs everywhere:');
   ok(JSON.stringify(SV.featuresOf('snd#samples', RES['snd#samples'])) === '["member:snd#samples"]' && JSON.stringify(SV.featuresOf('pkg', undefined)) === '["lib:pkg"]',
      'a resource id becomes features by its row\'s kind: a syntax by its member, an unlisted bare id as a library');
   const lost = SV.jobVectors(jsig, SV.jobsOf({ resources: RES, jobs: { j: { home: 'E', resources: ['nope'], doors: ['src/x/gone.ts#f'], ruled: '2026-11-05' } } }));
-  ok(lost.perJob.length === 0 && lost.missing.some(m => /door file src\/x\/gone\.ts is not in the program/.test(m)) && lost.missing.some(m => /j: no file touches its resources/.test(m)),
+  ok(lost.perJob.length === 0 && lost.missing.some(m => /door file src\/x\/gone\.ts is not in the program/.test(m)) && lost.missing.some(m => /j: no file touches its resources/.test(m)) && lost.missingWhy.j === 'no file touches its resources or declares its doors',
      `a job with no member file is listed as not built, never built from nothing (${JSON.stringify(lost.missing)})`);
   ok(SV.jobsOf({}).ruled.length === 0, 'a design with no jobs table has no ruled jobs');
+
+  // WHY A JOB HAS NO MEMBER FILE (#797): three causes, three different actions, never one message.
+  // A state resource named by a label (`E#bus`, a registry row with no <file>#<name>) is matched by
+  // no file's features; the same kind named <file>#<name> is not a label, nor is a library, a
+  // syntax member or a door row.
+  const LR = { ...RES, 'E#bus': { kind: 'registry', owner: 'E' }, 'E#slot': { kind: 'registry', owner: 'E' }, 'E#door-row': { kind: 'door', owner: 'E', symbols: ['src/e/door.ts#load'] } };
+  ok(SV.isLabel('E#bus', LR['E#bus']) && !SV.isLabel('src/e/cache.ts#buffers', RES['src/e/cache.ts#buffers']) && !SV.isLabel('snd', RES.snd)
+     && !SV.isLabel('snd#samples', RES['snd#samples']) && !SV.isLabel('E#door-row', LR['E#door-row']),
+     'a label is a module-state id not of the form <file>#<name>; a <file>#<name> state, a library, a syntax member and a door row are not');
+  const causes = { home: 'E', ruled: '2026-11-05' };
+  const LD = { resources: LR, jobs: {
+    empty: { ...causes, resources: [], doors: [] },                                   // names nothing
+    labelled: { ...causes, resources: ['E#bus'], doors: [] },                         // only a label
+    labelsAndDoor: { ...causes, resources: ['E#bus'], doors: ['E#door-row'] },        // a label, but a door gives it a member
+    untouched: { ...causes, resources: ['nope'], doors: [] },                         // resolves; no file touches it
+    partly: { ...causes, resources: ['snd', 'E#slot'], doors: [] },                   // built; the label adds nothing
+  } };
+  const lj = SV.jobVectors(jsig, SV.jobsOf(LD));
+  ok(/no resource and no door/.test(lj.missingWhy.empty) && /the row needs one/.test(lj.missingWhy.empty), `a row naming nothing says so, and that the row needs one (${lj.missingWhy.empty})`);
+  ok(/its only resource, E#bus, is a label, not <file>#<name>/.test(lj.missingWhy.labelled) && /needs a <file>#<name> resource or a door/.test(lj.missingWhy.labelled), `a row whose only resource is a label names the label (${lj.missingWhy.labelled})`);
+  ok(lj.missingWhy.untouched === 'no file touches its resources or declares its doors', 'a row whose resources resolve and that nothing touches keeps the code reading');
+  ok(!('labelsAndDoor' in lj.missingWhy) && !('partly' in lj.missingWhy) && lj.perJob.map(j => j.id).sort().join() === 'labelsAndDoor,partly',
+     'a label beside a door, or beside a resource that resolves, still builds the job');
+  ok(lj.missing.some(m => m.startsWith('empty: names no resource')) && lj.missing.some(m => m.startsWith('labelled: its only resource')), 'the not-built list carries each job\'s own cause');
+  const rr = SV.rowReadings(SV.jobsOf(LD));
+  ok(rr.ruled === 5 && rr.cannot.map(c => c.id).join() === 'empty,labelled', `from the design alone: the rows that cannot have a member file (${JSON.stringify(rr.cannot.map(c => c.id))})`);
+  ok(JSON.stringify(rr.labelled) === '[{"id":"labelsAndDoor","labels":["E#bus"]},{"id":"partly","labels":["E#slot"]}]', `and the built jobs carrying a label that adds nothing (${JSON.stringify(rr.labelled)})`);
+  ok(rr.labelRows.join() === 'E#bus,E#slot', `and every label row of the ledger, a job's or not (${rr.labelRows.join()})`);
+  const clean = SV.rowReadings(SV.jobsOf(design));
+  ok(clean.cannot.length === 0 && clean.labelled.length === 0 && clean.labelRows.length === 0, 'a design whose rows all resolve reads none of the three');
 
   // A door named by its ROW id (#779): its files come from the row's symbols. A symbol naming a
   // package adds no file; a row naming no corpus file says so; a symbol's file missing says which.

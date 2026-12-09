@@ -223,15 +223,49 @@ function reading(sig, { band }) {
   return { rows: out.sort((a, b) => a.file < b.file ? -1 : 1), components: comps };
 }
 
+// A resource that stands for module state (writes:/reads:) is matched by the extractor's
+// `<file>#<name>` features. An id that is not of that form (`workspace#audio-payload-bus`, a
+// registry row named by its owner) is a LABEL: no file's features can ever name it, so it adds
+// nothing to a job or a seed, silently, unless it is said (#797).
+function isLabel(id, row) {
+  return featuresOf(id, row).some(f => /^(writes|reads):/.test(f)) && !SOURCE_FILE.test(String(id).split('#')[0]);
+}
+// Why a ruled job has no member file. Three causes needing three different actions, never one
+// message (#797): the row names nothing (the owner amends the row); every resource it names is a
+// label and it has no door (the row needs a <file>#<name> resource or a door); or its resources
+// resolve and no file touches them (a reading of the code).
+function memberlessWhy(j, resources) {
+  const doors = j.doors || [], res = j.resources || [];
+  if (!res.length && !doors.length) return 'names no resource and no door, so no file can be a member — the row needs one';
+  const labels = res.filter(id => isLabel(id, resources && resources[id]));
+  if (!doors.length && labels.length === res.length)
+    return `${labels.length === 1 ? 'its only resource' : 'every resource it names'}, ${labels.join(', ')}, is a label, not <file>#<name>, so no file can be a member — the row needs a <file>#<name> resource or a door`;
+  return 'no file touches its resources or declares its doors';
+}
+// What the design's ruled job rows can yield, read from the design alone — before any program is
+// read: jobs that cannot have a member file, and label resources that add nothing to a built job.
+function rowReadings(jobs) {
+  const resources = jobs.resources || {};
+  const cannot = [], labelled = [];
+  for (const j of jobs.ruled) {
+    const why = memberlessWhy(j, resources);
+    const labels = (j.resources || []).filter(id => isLabel(id, resources[id]));
+    if (why !== 'no file touches its resources or declares its doors') cannot.push({ id: j.id, why });
+    else if (labels.length) labelled.push({ id: j.id, labels });
+  }
+  const labelRows = Object.entries(resources).filter(([id, r]) => isLabel(id, r)).map(([id]) => id).sort();
+  return { ruled: jobs.ruled.length, cannot, labelled, labelRows };
+}
+
 // Per-job vectors over the derived member files, and per-home prototypes from the ruled jobs only.
 // A job with no member file in the program is listed in `missing`, never built from nothing.
 function jobVectors(sig, jobs) {
-  const perJob = [], byHome = new Map(), missing = [];
+  const perJob = [], byHome = new Map(), missing = [], missingWhy = {};
   const resources = jobs.resources || {};
   for (const j of jobs.ruled) {
     const { members, missingDoors } = jobMembers(sig, j, resources);
     for (const f of missingDoors) missing.push(`${j.id}: door file ${f} is not in the program`);
-    if (!members.length) { missing.push(`${j.id}: no file touches its resources or declares its doors`); continue; }
+    if (!members.length) { missingWhy[j.id] = memberlessWhy(j, resources); missing.push(`${j.id}: ${missingWhy[j.id]}`); continue; }
     const vec = Object.fromEntries(VIEWS.map(v => [v, prototype(members, v, null)]));
     perJob.push({ id: j.id, home: j.home, resources: j.resources.length, doors: j.doors.length, files: members.map(s => s.file).sort(), vec });
     if (!byHome.has(j.home)) byHome.set(j.home, []);
@@ -242,9 +276,9 @@ function jobVectors(sig, jobs) {
     const js = groups.map(ms => ({ views: Object.fromEntries(VIEWS.map(v => [v, prototype(ms, v, null) || new Map()])) }));
     return { home, jobs: groups.length, vec: Object.fromEntries(VIEWS.map(v => [v, prototype(js, v, null)])) };
   });
-  return { perJob, perHome, missing };
+  return { perJob, perHome, missing, missingWhy };
 }
 
 const vecJSON = v => Object.fromEntries([...v].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([k, x]) => [k, +x.toFixed(4)]));
 
-module.exports = { VIEWS, tokens, eachDirect, fileSignatures, prototype, jobsOf, featuresOf, jobMembers, doorSymbolsOf, jobVectors, reading, cosineDistance, unit, vecJSON };
+module.exports = { VIEWS, tokens, eachDirect, fileSignatures, prototype, jobsOf, featuresOf, isLabel, memberlessWhy, rowReadings, jobMembers, doorSymbolsOf, jobVectors, reading, cosineDistance, unit, vecJSON };

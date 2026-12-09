@@ -134,7 +134,7 @@ function ownersOf(sig, design, { exclude = null, seeds = true } = {}) {
       seeded.push({ owner: o, resources: ids.length, files: own.length });
     }
   }
-  return { owners: out.sort((a, b) => a.owner < b.owner ? -1 : 1), missing: jv.missing, perJob: jv.perJob, seeded };
+  return { owners: out.sort((a, b) => a.owner < b.owner ? -1 : 1), missing: jv.missing, missingWhy: jv.missingWhy, perJob: jv.perJob, seeded };
 }
 
 // An owner's spread per view: the mean distance of its ruled jobs from its prototype, or null
@@ -259,7 +259,7 @@ function leaveOneOut(sig, design, opts) {
   const rows = [];
   for (const id of ruledIds) {
     const own = full.perJob.find(j => j.id === id);
-    if (!own) { rows.push({ id, built: false }); continue; }
+    if (!own) { rows.push({ id, built: false, why: full.missingWhy[id] }); continue; }
     const r = { id, home: own.home, built: true };
     const weighted = opts.beta !== null && opts.beta !== undefined;
     for (const [key, seeds, o] of [['ruled', false, opts], ['seeded', true, opts], ...(weighted ? [['raw', false, { ...opts, beta: null }]] : [])]) {
