@@ -7,7 +7,8 @@
 // settings, one report); this file holds the algorithm so it can be read and tested alone.
 //
 // THE CLASS IS RULED CODE. An owner's prototype is the two-level mean of its RULED jobs (each
-// job the mean of its member files, each job weighed once: signature-vectors.js jobVectors).
+// job the mean of its member files, each job weighed once; jobs over identical member files
+// count as one, #778: signature-vectors.js jobVectors).
 // An owner with no ruled job may be SEEDED from ledger v0 (the bootstrap, §5.4a): the files OF
 // THAT COMPONENT that directly touch a resource the ledger rows give it (library, state,
 // registry, syntax; never a framework). A seed is printed as "seed" on every line it stands in;
@@ -60,7 +61,8 @@
 // SPREAD (the paper's equation 7, read for a placer that recomputes instead of training). An
 // owner's spread under a view is the mean cosine distance of its ruled jobs from its prototype,
 // measured only with two or more ruled jobs in that view (one job has no spread; a seed has no
-// jobs). With `placement.spread.beta` ruled, a distance to an owner is scaled by
+// jobs). Jobs with identical member files count once, here and in the prototype (#778; see
+// signature-vectors.js jobVectors), so repetition cannot fake consistency. With `placement.spread.beta` ruled, a distance to an owner is scaled by
 //   (β + spread of that owner) / (β + mean spread of the owners measured in that view)
 // so an owner of average spread is unchanged, a noisy owner counts for less (its distances grow)
 // and a consistent one for more; an owner whose spread is not measured is treated as average.
@@ -114,7 +116,9 @@ function ownersOf(sig, design, { exclude = null, seeds = true } = {}) {
   for (const h of jv.perHome) {
     const jobs = jv.perJob.filter(j => j.home === h.home)
       .map(j => ({ id: j.id, vec: j.vec, doors: (ruled.find(r => r.id === j.id) || {}).doors || [] }));
-    out.push({ owner: h.home, source: 'ruled', jobs, vec: h.vec, spread: spreadOf(jobs, h.vec), doors: [...new Set(jobs.flatMap(j => j.doors))].sort() });
+    // Spread over distinct member sets only (#778): a job sharing another's files counts once.
+    const distinct = jobs.filter(j => h.distinct.includes(j.id));
+    out.push({ owner: h.home, source: 'ruled', jobs, merged: h.merged, vec: h.vec, spread: spreadOf(distinct, h.vec), doors: [...new Set(jobs.flatMap(j => j.doors))].sort() });
   }
   const seeded = [];
   if (seeds) {

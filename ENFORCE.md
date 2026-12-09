@@ -1580,6 +1580,11 @@ loosened until it stops firing guards nothing.
   the owner it belongs to, with the file MISPLACED — not "near two owners": the prototype is
   ruled code, never a directory (owner's ruling 2026-12-09). Under the other outcomes the line
   says it was not read.
+  Ruled jobs of one owner whose member files are identical count **once** in its prototype and
+  its spread (#778, owner's ruling 2026-12-09): repeated, they would pull the prototype toward that
+  file set and fake a spread near 0, which a ruled `placement.spread.beta` turns into a near-zero
+  distance scale. Every run prints a `same member files` line naming each job counted with
+  another, or "none".
   `--leave-one-out` holds out each ruled job and reports recovery k of n against the project's
   ruled floor ("underpowered, k of n" below its minimum job count); `--blend` checks that a task
   blended from two nearest owners is answered with a split. A plan-time reading: nothing is
