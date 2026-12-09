@@ -664,7 +664,9 @@ function placeReport({ print, sig, design, settings, task, args, json, weights, 
   // Spread per owner under each view, every time: "not measured" says why, never a silent 1.
   print(`  spread weighting: ${opts.beta === null ? `OFF — ${opts.betaWhy}; every distance is raw` : `β = ${opts.beta}: a distance to an owner × (β + its spread) / (β + the mean spread of the measured owners in that view)`}`);
   for (const o of ow.owners) {
-    const why = o.source === 'seed' ? 'a seed has no ruled jobs' : o.jobs.length < 2 ? 'one ruled job has no spread' : null;
+    const sets = o.source === 'seed' ? 0 : o.jobs.length - (o.merged || []).length;
+    const why = o.source === 'seed' ? 'a seed has no ruled jobs' : o.jobs.length < 2 ? 'one ruled job has no spread'
+      : sets < 2 ? `its ${o.jobs.length} ruled jobs share one member set, and one set has no spread` : null;
     print(`    ${o.owner}${o.source === 'seed' ? '*' : ''} spread: ${why ? `not measured (${why}; treated as average)` : SV.VIEWS.map(v => `${v} ${o.spread[v] === null ? 'not measured' : o.spread[v].toFixed(3)}`).join(' · ')}`);
   }
   if (noFiles.length) print(`  ledger owners with no seed (no file of the component touches its rows): ${noFiles.map(s => s.owner).join(', ')}`);
@@ -968,6 +970,7 @@ function main(argv) {
     print(`  per home: ${jv.perHome.length ? jv.perHome.map(o => `${o.home} (${plural(o.jobs, 'job')})`).join(', ') : 'NOT BUILT — no ruled job with a member file; the reading below uses DIRECTORY PRIORS'}`);
     for (const j of jv.perJob) print(`    job ${j.id} (home ${j.home}): ${plural(j.files.length, 'member file')} — files that touch its ${plural(j.resources, 'resource')} directly or declare its ${plural(j.doors, 'door')}`);
     if (jv.missing.length) print(`  jobs not built: ${jv.missing.join('; ')}`);
+    print(`  same member files: ${SV.mergedLine(jv.perHome)}`);
     for (const f of args.signatures) {
       const s = sig.get(f);
       print('');

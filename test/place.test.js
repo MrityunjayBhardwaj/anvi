@@ -260,6 +260,58 @@ console.log('\nOWNER SPREAD — the paper\'s equation 7 read for a placer that r
      `β ruled: the raw run is beside it and equals the unweighted acceptance (weighted ${loWt.k}, raw ${loWt.kRaw} of ${loWt.n})`);
 }
 
+console.log('\nDISTINCT MEMBER SETS — jobs over the same files count once in prototype and spread (#778, ruled 2026-12-09):');
+{
+  // D holds two ruled jobs whose resources are touched by the same two files: identical member
+  // sets, identical vectors. Counted twice, D's spread is 0 and a small β scales every distance to
+  // D toward 0, so D outranks N, the owner the task is raw-nearer to. N is noisy (two jobs with
+  // nothing in common), so it is the measured reference.
+  const rows = { d1: lib(), d2: lib(), n1: lib(), n2: lib() };
+  const sig = sigOf([F('d1.ts', 'D', { 'lib:d1': 1, 'lib:d2': 1 }), F('d2.ts', 'D', { 'lib:d1': 1, 'lib:d2': 2 }),
+    F('n1.ts', 'N', { 'lib:n1': 1 }), F('n2.ts', 'N', { 'lib:n2': 1 })]);
+  const design = { resources: rows, jobs: { D1: job('D', ['d1']), D2: job('D', ['d2']), N1: job('N', ['n1']), N2: job('N', ['n2']) } };
+  const ow = PL.ownersOf(sig, design);
+  const D = ow.owners.find(x => x.owner === 'D');
+  ok(D.jobs.length === 2 && D.merged.length === 1 && D.merged[0].id === 'D2' && D.merged[0].with === 'D1' && D.merged[0].files === 2,
+     `the duplicate is named: D2 counted with D1, the same 2 member files (${JSON.stringify(D.merged)})`);
+  ok(D.spread.resources === null, `one distinct member set has no spread: D's spread is not measured (null), never the 0 a repeated job fakes (${D.spread.resources})`);
+  const task = TV({ resources: { 'lib:n1': 1.5, 'lib:d1': 1 } });
+  const raw = PL.place(task, ow.owners, OPTS);
+  const wt = PL.place(task, ow.owners, { ...OPTS, beta: 0.05 });
+  ok(raw.outcome === 'home' && raw.home === 'N', `raw: the task is nearer N (${PL.describe(raw)})`);
+  const dd = wt.views[0].ds.find(x => x.owner === 'D');
+  ok(wt.outcome === 'home' && wt.home === 'N' && dd.factor === 1,
+     `β = 0.05: two jobs over the same files no longer outrank the raw-nearer owner — D ×${dd.factor}, HOME ${wt.home} (${PL.describe(wt)})`);
+  ok(PL.leaveOneOut(sig, design, OPTS).rows.some(r => r.id === 'D2'), 'the merged job is still a ruled job: leave-one-out still holds it out and counts it');
+
+  // Must-not: an owner whose jobs have DIFFERENT files that agree (A: a shared heavy feature k)
+  // keeps its advantage at the same β — distinct sets are untouched.
+  const rowsA = { a1: lib(), a2: lib(), k: lib(), n1: lib(), n2: lib() };
+  const sigA = sigOf([F('a1.ts', 'A', { 'lib:a1': 1, 'lib:k': 3 }), F('a2.ts', 'A', { 'lib:a2': 1, 'lib:k': 3 }),
+    F('n1.ts', 'N', { 'lib:n1': 1 }), F('n2.ts', 'N', { 'lib:n2': 1 })]);
+  const owA = PL.ownersOf(sigA, { resources: rowsA, jobs: { A1: job('A', ['a1']), A2: job('A', ['a2']), N1: job('N', ['n1']), N2: job('N', ['n2']) } });
+  const A = owA.owners.find(x => x.owner === 'A');
+  const wtA = PL.place(TV({ resources: { 'lib:k': 1, 'lib:n1': 1.5 } }), owA.owners, { ...OPTS, beta: 0.05 });
+  ok(A.merged.length === 0 && A.spread.resources !== null && wtA.home === 'A' && wtA.views[0].ds.find(x => x.owner === 'A').factor < 1,
+     `must-not: a genuinely consistent owner (distinct files) is not merged and still gets its advantage — HOME ${wtA.home} (${PL.describe(wtA)})`);
+
+  // The prototype weighs the set once. Two identical vectors average to themselves, so the
+  // double count shows only beside a THIRD, distinct job: D1+D2+D3 must equal D1+D3, not lean 2:1.
+  const SVm = require(path.join(ROOT, 'scripts', 'signature-vectors.js'));
+  const rows3 = { ...rows, d3: lib() };
+  const sig3 = sigOf([...sig.values(), F('d3.ts', 'D', { 'lib:d3': 1 })]);
+  const D3 = PL.ownersOf(sig3, { resources: rows3, jobs: { D1: job('D', ['d1']), D2: job('D', ['d2']), D3: job('D', ['d3']) } }).owners.find(x => x.owner === 'D');
+  const D13 = PL.ownersOf(sig3, { resources: rows3, jobs: { D1: job('D', ['d1']), D3: job('D', ['d3']) } }).owners.find(x => x.owner === 'D');
+  const same = (a, b) => a.size === b.size && [...a].every(([k, x]) => Math.abs(x - b.get(k)) < 1e-12);
+  ok(same(D3.vec.resources, D13.vec.resources) && D3.spread.resources !== null && Math.abs(D3.spread.resources - D13.spread.resources) < 1e-12,
+     `the home prototype and spread count the shared set once: D1+D2+D3 equals D1+D3 (lib:d3 weight ${D3.vec.resources.get('lib:d3').toFixed(3)}, spread ${D3.spread.resources.toFixed(3)})`);
+  // The report line is stated every run, none included.
+  const jv = SVm.jobVectors(sig, SVm.jobsOf(design));
+  ok(/^1 ruled job shares another's member files .*D2 counted with D1 \(home D, the same 2 member files\)$/.test(SVm.mergedLine(jv.perHome)), `the report names the merge: "${SVm.mergedLine(jv.perHome)}"`);
+  ok(/^none — /.test(SVm.mergedLine(SVm.jobVectors(sigA, SVm.jobsOf({ resources: rowsA, jobs: { A1: job('A', ['a1']), A2: job('A', ['a2']) } })).perHome)),
+     'must-not: with every set distinct the line says none, never silence');
+}
+
 console.log('\nSETTINGS — every tuning number is a key:');
 {
   const s = PS.load({ defaultsOnly: true });

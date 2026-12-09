@@ -263,6 +263,12 @@ function rowReadings(jobs) {
 
 // Per-job vectors over the derived member files, and per-home prototypes from the ruled jobs only.
 // A job with no member file in the program is listed in `missing`, never built from nothing.
+// DISTINCT MEMBER SETS (#778, ruled 2026-12-09): ruled jobs of one home whose member files are
+// identical have identical vectors, so they count ONCE in the home's prototype and in its spread
+// (place.js). Counted twice, a duplicate pulls the prototype toward its file set and drives the
+// spread toward 0, which a ruled β turns into a near-zero distance scale: consistency faked by
+// repetition. `distinct` lists the ids that count (the first of each set, in ruled order);
+// `merged` names each job counted with another, so the report can say so every run.
 function jobVectors(sig, jobs) {
   const perJob = [], byHome = new Map(), missing = [], missingWhy = {};
   const resources = jobs.resources || {};
@@ -271,18 +277,32 @@ function jobVectors(sig, jobs) {
     for (const f of missingDoors) missing.push(`${j.id}: door file ${f} is not in the program`);
     if (!members.length) { missingWhy[j.id] = memberlessWhy(j, resources); missing.push(`${j.id}: ${missingWhy[j.id]}`); continue; }
     const vec = Object.fromEntries(VIEWS.map(v => [v, prototype(members, v, null)]));
-    perJob.push({ id: j.id, home: j.home, resources: j.resources.length, doors: j.doors.length, files: members.map(s => s.file).sort(), vec });
+    const files = members.map(s => s.file).sort();
+    perJob.push({ id: j.id, home: j.home, resources: j.resources.length, doors: j.doors.length, files, vec });
     if (!byHome.has(j.home)) byHome.set(j.home, []);
-    byHome.get(j.home).push(members);
+    byHome.get(j.home).push({ id: j.id, members, key: files.join('\n') });
   }
   const perHome = [...byHome].map(([home, groups]) => {
-    // A home's prototype weighs each job once, whatever its file count (two-level: home, then job).
-    const js = groups.map(ms => ({ views: Object.fromEntries(VIEWS.map(v => [v, prototype(ms, v, null) || new Map()])) }));
-    return { home, jobs: groups.length, vec: Object.fromEntries(VIEWS.map(v => [v, prototype(js, v, null)])) };
+    const first = new Map(), merged = [];
+    for (const g of groups) {
+      if (!first.has(g.key)) { first.set(g.key, g); continue; }
+      merged.push({ id: g.id, with: first.get(g.key).id, files: g.members.length });
+    }
+    const kept = [...first.values()];
+    // A home's prototype weighs each distinct member set once, whatever its file count (two-level: home, then job).
+    const js = kept.map(g => ({ views: Object.fromEntries(VIEWS.map(v => [v, prototype(g.members, v, null) || new Map()])) }));
+    return { home, jobs: groups.length, distinct: kept.map(g => g.id), merged, vec: Object.fromEntries(VIEWS.map(v => [v, prototype(js, v, null)])) };
   });
   return { perJob, perHome, missing, missingWhy };
 }
 
+// The merged jobs as one line for a report, stated every run (none included).
+function mergedLine(perHome) {
+  const m = perHome.flatMap(h => h.merged.map(x => `${x.id} counted with ${x.with} (home ${h.home}, the same ${x.files} member file${x.files === 1 ? '' : 's'})`));
+  return m.length ? `${m.length} ruled job${m.length === 1 ? '' : 's'} share${m.length === 1 ? 's' : ''} another's member files and count${m.length === 1 ? 's' : ''} once in its home's prototype and spread: ${m.join('; ')}`
+    : 'none — every ruled job in a home has its own member files';
+}
+
 const vecJSON = v => Object.fromEntries([...v].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([k, x]) => [k, +x.toFixed(4)]));
 
-module.exports = { VIEWS, tokens, eachDirect, fileSignatures, prototype, jobsOf, featuresOf, isLabel, memberlessWhy, rowReadings, jobMembers, doorSymbolsOf, jobVectors, reading, cosineDistance, unit, vecJSON };
+module.exports = { VIEWS, tokens, eachDirect, fileSignatures, prototype, jobsOf, featuresOf, isLabel, memberlessWhy, rowReadings, jobMembers, doorSymbolsOf, jobVectors, mergedLine, reading, cosineDistance, unit, vecJSON };
