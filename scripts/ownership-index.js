@@ -679,8 +679,10 @@ function placeReport({ print, sig, design, settings, task, args, json, weights, 
     print(`  described by ${(task.resources || []).length} resources and ${tv.files.length} files${(task.resources || []).length ? ` · resources: ${task.resources.join(', ')}` : ''}${tv.files.length ? ` · files: ${tv.files.join(', ')}` : ''}`);
     for (const n of tv.notes) print(`  note: ${n}`);
     print(`  outcome: ${PL.describe(p)}`);
+    const where = PL.whereFilesSit(p, tv.files, sig, ow.perJob);
+    for (const l of PL.whereLines(where)) print(l);
     for (const l of PL.viewLines(p)) print(l);
-    json.place.task = { task, notes: tv.notes, ...p, views: p.views.map(v => ({ ...v })) };
+    json.place.task = { task, notes: tv.notes, ...p, where, views: p.views.map(v => ({ ...v })) };
   }
 
   if (args['leave-one-out']) {

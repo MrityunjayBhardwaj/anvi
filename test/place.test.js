@@ -134,6 +134,27 @@ console.log('\nSEEDS — the bootstrap from ledger rows, labelled:');
   ok(p.outcome === 'home' && p.source === 'seed' && /no ruled job; its prototype is a seed/.test(p.jobNote) && /\(seed\)/.test(PL.describe(p)), `a home on a seed says so (${PL.describe(p)})`);
 }
 
+console.log('\nWHERE THE FILES SIT — a duplicate reads HOME on its owner and MISPLACED where it sits (#796, ruled 2026-12-09):');
+{
+  const sg = new Map([['src/a/x.ts', { component: 'A' }], ['src/b/dup.ts', { component: 'B' }], ['src/b/ruled.ts', { component: 'B' }], ['src/c/own.ts', { component: 'C' }]]);
+  const perJob = [{ id: 'B/ruled-job', home: 'B', files: ['src/b/ruled.ts'] }];
+  const files = ['src/a/x.ts', 'src/b/dup.ts', 'src/b/ruled.ts', 'src/gone.ts'];
+  const w = PL.whereFilesSit({ outcome: 'home', home: 'A' }, files, sg, perJob);
+  ok(w.inHome === 1 && w.misplaced === 1 && w.ruledElsewhere === 1 && w.notInProgram === 1 && w.rows.length === 4,
+     `HOME A: 1 in the home · 1 misplaced · 1 in a ruled home elsewhere · 1 not in the program, summing to 4 (${JSON.stringify(w.rows.map(r => r.sits))})`);
+  const L = PL.whereLines(w).join('\n');
+  ok(/MISPLACED: src\/b\/dup\.ts sits in B, outside its home A/.test(L), 'a file of another component that no ruled job holds is MISPLACED, naming where it sits and its home');
+  ok(/RULED ELSEWHERE: src\/b\/ruled\.ts is a member of B\/ruled-job, ruled to B/.test(L) && !/MISPLACED: src\/b\/ruled\.ts/.test(L),
+     'a file that is a member of a ruled job homed where it sits is RULED ELSEWHERE, never misplaced');
+  ok(!/MISPLACED: src\/a\/x\.ts/.test(L) && /where the files sit: 4 files · 1 in the placed home \(A\)/.test(L), 'a file in the placed home is counted, not flagged');
+  const clean = PL.whereLines(PL.whereFilesSit({ outcome: 'home', home: 'A' }, ['src/a/x.ts'], sg, perJob));
+  ok(clean.length === 1 && /0 misplaced · 0 in a ruled home elsewhere/.test(clean[0]), 'a task wholly in its home still prints the line, with its zeros');
+  const sp = PL.whereFilesSit({ outcome: 'split', split: [{ owner: 'A' }, { owner: 'B' }] }, ['src/a/x.ts', 'src/b/dup.ts', 'src/c/own.ts'], sg, perJob);
+  ok(!!sp && sp.inHome === 2 && sp.misplaced === 1 && sp.rows.find(r => r.sits === 'misplaced').file === 'src/c/own.ts', 'SPLIT A + B: both owners are homes; a file in C is misplaced');
+  ok(PL.whereFilesSit({ outcome: 'none' }, files, sg, perJob) === null && /not read — the outcome names no home/.test(PL.whereLines(null)[0]),
+     'NONE and COULDN\'T TELL name no home: the line says it was not read, never "0 misplaced"');
+}
+
 console.log('\nLEAVE-ONE-OUT — runs everywhere:');
 {
   const rows = { a: lib(), a1: lib(), a2: lib(), a3: lib(), b: lib(), b1: lib(), b2: lib(), b3: lib() };

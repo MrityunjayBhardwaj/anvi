@@ -1573,6 +1573,13 @@ loosened until it stops firing guards nothing.
   places a task by distance to each owner's prototype built from ruled jobs (#723,
   `scripts/place.js`): HOME (with its nearest job, or "new job"), SPLIT with the door into each
   owner named, NO EXISTING HOME (never the nearest), or COULDN'T TELL when the views disagree.
+  Under HOME and SPLIT it says, every time, **where the task's files sit** against the placed home
+  (#796): in the home; MISPLACED (in another component, held by no ruled job there); or RULED
+  ELSEWHERE (a member of a ruled job homed where it sits — the placement disagrees with that
+  ruling). A duplicate of one owner's job sitting in another component therefore reads HOME on
+  the owner it belongs to, with the file MISPLACED — not "near two owners": the prototype is
+  ruled code, never a directory (owner's ruling 2026-12-09). Under the other outcomes the line
+  says it was not read.
   `--leave-one-out` holds out each ruled job and reports recovery k of n against the project's
   ruled floor ("underpowered, k of n" below its minimum job count); `--blend` checks that a task
   blended from two nearest owners is answered with a split. A plan-time reading: nothing is
