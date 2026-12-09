@@ -224,11 +224,15 @@ function reading(sig, { band }) {
 }
 
 // A resource that stands for module state (writes:/reads:) is matched by the extractor's
-// `<file>#<name>` features. An id that is not of that form (`workspace#audio-payload-bus`, a
-// registry row named by its owner) is a LABEL: no file's features can ever name it, so it adds
+// `<file>#<name>` features, and a syntax row by its `member:<pkg>#<member>` features. An id not of
+// that form (`workspace#audio-payload-bus`, a registry row named by its owner; `krill-node-fields`,
+// a syntax row with no package member) is a LABEL: no file's features can ever name it, so it adds
 // nothing to a job or a seed, silently, unless it is said (#797).
 function isLabel(id, row) {
-  return featuresOf(id, row).some(f => /^(writes|reads):/.test(f)) && !SOURCE_FILE.test(String(id).split('#')[0]);
+  const fs = featuresOf(id, row);
+  if (fs.some(f => /^(writes|reads):/.test(f))) return !SOURCE_FILE.test(String(id).split('#')[0]);
+  if (fs.some(f => f.startsWith('member:'))) return !String(id).includes('#');
+  return false;
 }
 // Why a ruled job has no member file. Three causes needing three different actions, never one
 // message (#797): the row names nothing (the owner amends the row); every resource it names is a
@@ -239,7 +243,7 @@ function memberlessWhy(j, resources) {
   if (!res.length && !doors.length) return 'names no resource and no door, so no file can be a member — the row needs one';
   const labels = res.filter(id => isLabel(id, resources && resources[id]));
   if (!doors.length && labels.length === res.length)
-    return `${labels.length === 1 ? 'its only resource' : 'every resource it names'}, ${labels.join(', ')}, is a label, not <file>#<name>, so no file can be a member — the row needs a <file>#<name> resource or a door`;
+    return `${labels.length === 1 ? 'its only resource' : 'every resource it names'}, ${labels.join(', ')}, is a label, not <file>#<name> or <pkg>#<member>, so no file can be a member — the row needs such a resource or a door`;
   return 'no file touches its resources or declares its doors';
 }
 // What the design's ruled job rows can yield, read from the design alone — before any program is

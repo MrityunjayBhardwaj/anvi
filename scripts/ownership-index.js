@@ -785,8 +785,8 @@ function main(argv) {
   const rr = SV.rowReadings(SV.jobsOf(design));
   print(`  job rows    ${plural(rr.ruled, 'ruled job')} · ${rr.cannot.length} cannot have a member file from the row alone · ${rr.labelled.length} carry a label resource that adds nothing`);
   for (const c of rr.cannot) print(`    ${c.id}: ${c.why}`);
-  for (const l of rr.labelled) print(`    ${l.id}: ${l.labels.join(', ')} ${l.labels.length === 1 ? 'is a label' : 'are labels'}, not <file>#<name> — ${l.labels.length === 1 ? 'it adds' : 'they add'} nothing to the job`);
-  print(`  label rows  ${rr.labelRows.length} resource row${rr.labelRows.length === 1 ? '' : 's'} of module state named by a label, not <file>#<name>, so no file's features can name ${rr.labelRows.length === 1 ? 'it' : 'them'} (as a job's resource or a seed)${rr.labelRows.length ? `: ${rr.labelRows.join(', ')}` : ''}`);
+  for (const l of rr.labelled) print(`    ${l.id}: ${l.labels.join(', ')} ${l.labels.length === 1 ? 'is a label' : 'are labels'}, not <file>#<name> or <pkg>#<member> — ${l.labels.length === 1 ? 'it adds' : 'they add'} nothing to the job`);
+  print(`  label rows  ${rr.labelRows.length} resource row${rr.labelRows.length === 1 ? '' : 's'} of module state or syntax named by a label, not <file>#<name> or <pkg>#<member>, so no file's features can name ${rr.labelRows.length === 1 ? 'it' : 'them'} (as a job's resource or a seed)${rr.labelRows.length ? `: ${rr.labelRows.join(', ')}` : ''}`);
   if (wantSignatures) print('  ' + PS.headline(settings).trimStart());
   print(`  date        ${new Date().toISOString().slice(0, 10)}`);
   print(`  corpus      ${plural(ix.corpusRel.length, 'script file')} listed; ${ix.files.length} in the program; ${ix.identifiers} references resolved`);
