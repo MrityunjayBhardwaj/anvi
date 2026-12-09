@@ -18,6 +18,8 @@
 //     whose script arrives with an open PR prints NOT INSTALLED ON THIS BRANCH with the PR; the
 //     history instrument prints its ruling.
 //   · Propagation cost on a graph whose answer is known by hand.
+//   · A run on a ref is filed under the commit it measured (#775), and one run given both a cruise
+//     and a package feeds every tool, after the shipped guard finds the two graphs AGREE (#774).
 
 'use strict';
 require('./meter-sandbox');
@@ -265,6 +267,33 @@ console.log('\nA RUN ON A REF — filed under the commit it measured, not the re
   ok(F1.commit === one.slice(0, 12) && F1.measured === `origin/main ${one.slice(0, 12)}`, 'figures.json carries the commit and the ref it was reached by');
   const r3 = run(pkgArgs('origin/main'));
   ok(r3.code === 0 && fs.readdirSync(store).includes(`${day}-${one.slice(0, 12)}-${designId}-2`), 'the same commit again lands beside the first, never over it');
+
+  console.log('\nBOTH GRAPHS — one run feeds the cruise-reading and the TypeScript-reading tools (#774)');
+  const bothArgs = (cr, st) => ['--project', 'demo', '--design', pd, '--baseline', pb, '--graph', cr, '--package', PK, '--extractor', EX, '--ref', 'origin/main', '--settings', settings, '--store', st];
+  // As cruised with --metrics, which coupling-table needs (it refuses a cruise without them).
+  const withMetrics = c => ({ ...c, modules: c.modules.map(m => ({ ...m, instability: m.dependencies.length ? 1 : 0 })) });
+  const same = put('pkg-cruise.json', withMetrics(cruise({ 'src/low/b.ts': [], 'src/mid/a.ts': ['src/low/b.ts'] })));
+  const sb = path.join(DIR, 'store-both');
+  const rb = run(bothArgs(same, sb));
+  ok(rb.code === 0, `a cruise that is the package graph: exit 0 (got ${rb.code}${rb.code ? `: ${rb.out.split('\n').slice(0, 4).join(' | ')}` : ''})`);
+  ok(/^agreement\s+the shipped guard compared the cruise with the package graph: AGREE/m.test(rb.out), 'the report says the guard found the two graphs agree');
+  const ctSection = (rb.out.split('── coupling-table')[1] || '').split('\n── ')[0];
+  ok(/^[^\n]*\n   RAN\n/.test(ctSection), `coupling-table, which reads the cruise, RAN (got:${ctSection.split('\n').slice(0, 4).join(' | ')})`);
+  ok(!/this run was given --graph only|this run was given --package only/.test(rb.out), 'no tool says it was given only one of the two');
+  ok(/measured\s+origin\/main [0-9a-f]{12} · the package .* and the analyser graph /.test(rb.out), 'the frame names both graphs');
+  ok(fs.existsSync(sb) && fs.readdirSync(sb).length === 1, 'and it writes one run directory');
+
+  const disagreeing = [
+    ['an extra edge (2 edges vs 1)', { 'src/low/b.ts': ['src/mid/a.ts'], 'src/mid/a.ts': ['src/low/b.ts'] }, /the analyser graph \(--graph\)\s+2 modules ·\s+2 edges/],
+    ['the same counts, the edge reversed', { 'src/low/b.ts': ['src/mid/a.ts'], 'src/mid/a.ts': [] }, /the analyser graph \(--graph\)\s+2 modules ·\s+1 edges/],
+  ];
+  for (const [what, spec, counts] of disagreeing) {
+    const st = path.join(DIR, `store-disagree-${disagreeing.findIndex(d => d[0] === what)}`);
+    const rd = run(bothArgs(put(`pkg-cruise-${st.slice(-1)}.json`, cruise(spec)), st));
+    ok(rd.code === 3 && /STOPPED — the graph is not the instrument's/.test(rd.out), `a cruise with ${what}: STOPPED, exit 3 (got ${rd.code})`);
+    ok(counts.test(rd.out) && /this runner's graph \(the package\)\s+2 modules ·\s+1 edges/.test(rd.out), '  and both sets of counts are printed');
+    ok(/DISAGREE/.test(rd.out) && !fs.existsSync(st) && !/── coupling-table/.test(rd.out), '  the guard\'s DISAGREE is shown, nothing is read and nothing is written');
+  }
 }
 
 console.log('\nARGUMENTS — refused, never ignored');

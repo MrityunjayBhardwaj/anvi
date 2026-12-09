@@ -2144,12 +2144,18 @@ the store with their frame: instrument, date, design id, the commit measured, th
   arguments its usage names and never `--json`, so a scheduled run reads and reports and writes
   none of their files. Exits that mean "reported" (over budget, an edit outside a radius) print as
   RAN with the tool's own caveat line; every other exit is NOT MEASURED with the tool's first lines.
-  - `coupling-table` (#722) and `coexecution` (#713) read a dependency-cruiser graph, so they run
-    only with `--graph`; a `--package` run prints NOT MEASURED and says so. `coupling-table` also
-    needs the cruise made with `--metrics` on the command line, or it says the graph has no
-    instability.
-  - `forceable-share` (#700) reads the TypeScript program, so it runs only with `--package`; its
-    threshold comes from the project's settings.
+  - `coupling-table` (#722) and `coexecution` (#713) read a dependency-cruiser graph, so they need
+    `--graph`; a run without it prints NOT MEASURED and says so. `coupling-table` also needs the
+    cruise made with `--metrics` on the command line, or it says the graph has no instability.
+  - `forceable-share` (#700) and the extractor's findings read the TypeScript program, so they
+    need `--package`; `forceable-share`'s threshold comes from the project's settings.
+  - **Both in one run** (#774): give `--graph` and `--package` together and every tool gets the
+    input it reads. The package graph is the one the runner reads and the guard judges; before
+    anything is read, the shipped guard compares the cruise with it (modules, edges, re-exports,
+    type-only, cycles — `structure-guard.js --graph … --package …`). Unless it says AGREE the
+    run STOPS with exit 3, prints both graphs' counts and the guard's differences, and writes
+    nothing — equal counts over different edges stop it too. The cruise must be of the commit the
+    package is measured at (`--ref`), or it will not agree.
   - `task-telemetry` (#712) runs only when asked for a window (`--telemetry-since`, optionally
     `--telemetry-until`), never an assumed one; it reads `~/.claude/projects`. A window has no
     single radius, so it reports with "out-of-radius NOT MEASURED" (its exit 3).
@@ -2182,17 +2188,23 @@ the store with their frame: instrument, date, design id, the commit measured, th
   0 6 1 * * cd ~/anvi && node scripts/structure-instruments.js --project stave \
       --design <design.json> --baseline <baseline.json> \
       --package ~/stave/packages/editor --ref origin/main --typescript <dir with TypeScript 5> \
+      --graph <a --metrics cruise of the same commit> \
       --telemetry-since "$(date -v-1m +%Y-%m-01)" >> ~/.anvideck/projects/stave/instances/structure-instruments/cron.log 2>&1
   ```
 
   `--ref` measures the ref through `git archive` (as the guard's baseline writer does), so the
-  checkout is read, never written; fetch it first if the schedule should see new commits. On macOS
+  checkout is read, never written; fetch it first if the schedule should see new commits. anvi
+  ships no cruiser: the schedule makes the cruise of that commit first (dependency-cruiser with
+  the baseline's recipe and `--metrics`); leave `--graph` out and the cruise-reading tools print
+  NOT MEASURED while the rest still run. On macOS
   the same command goes in a LaunchAgent (`~/Library/LaunchAgents/<label>.plist`, `ProgramArguments`
   = the command split into words, `StartCalendarInterval` = `{Day: 1, Hour: 6}`), loaded with
   `launchctl bootstrap gui/$(id -u) <plist>`. A scheduled run that exits 3 has written nothing and
   says why in the log; exit 2 likewise.
 - **Tests:** `node test/structure-instruments.test.js` — the gate on both sides (exit 3 with
-  nothing written; exit 0 with the frame), every registry state, the swap mutation moving the
+  nothing written; exit 0 with the frame), both graphs in one run (AGREE feeds every tool; a cruise
+  with another edge count, or the same counts over a reversed edge, stops with exit 3), every
+  registry state, the swap mutation moving the
   divergence count, the borrowed control's three outcomes (the real-TypeScript case runs when
   `STRUCTURE_TS_FROM` names a TypeScript 5 directory).
 

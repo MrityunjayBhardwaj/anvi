@@ -38,7 +38,9 @@
 //
 // Usage:
 //   node scripts/structure-instruments.js --project <name> --design <design.json> --baseline <baseline.json>
-//        (--graph <depcruise.json> | --package <dir> [--ref <git ref>] [--extractor <module>] [--typescript <dir>])
+//        [--graph <depcruise.json>] [--package <dir> [--ref <git ref>] [--extractor <module>] [--typescript <dir>]]
+//                                         at least one; both feed every tool in one run, after the shipped guard
+//                                         finds the two graphs AGREE (else STOPPED, exit 3, nothing written)
 //        [--subject-ref <label>]          the commit measured; derived from --ref or the checkout when it can be
 //                                         (the run directory is named by that commit when derived, else by the label)
 //        [--moves <moves.json>]...        a reassignment { "<file under root>": "<component>" }: its predicted effect
@@ -362,7 +364,7 @@ function movesOverlay(ctx) {
 
 // ── instrument: the extractor's findings ─────────────────────────────────────────────────────
 function ownershipFindings(ctx) {
-  if (!ctx.args.package) return { state: 'NOT MEASURED', lines: ['the extractor reads the TypeScript program, so it needs --package; this run was given --graph only'], figures: null };
+  if (!ctx.args.package) return { state: 'NOT MEASURED', lines: ['the extractor reads the TypeScript program, so it needs --package; this run was given --graph only — give --package too to read it in the same run'], figures: null };
   const argv = [path.join(ROOT, 'scripts', 'ownership-index.js'), '--design', ctx.args.design, '--package', ctx.measuredDir, '--findings'];
   if (ctx.args.typescript) argv.push('--typescript', ctx.args.typescript);
   if (ctx.args.project) argv.push('--project', ctx.args.project);
@@ -389,7 +391,7 @@ function runTool(script, argv, ran, note = {}) {
 const settingsArgs = a => a.settings ? ['--settings', a.settings] : ['--project', a.project];
 const notAsked = why => ({ state: 'NOT ASKED', lines: [why], figures: null });
 const needsCruise = (tool, a) => a.graph ? null
-  : { state: 'NOT MEASURED', lines: [`${tool} reads a dependency-cruiser graph (--graph); this run built its graph from the package's TypeScript, so there is none to give it`], figures: null };
+  : { state: 'NOT MEASURED', lines: [`${tool} reads a dependency-cruiser graph (--graph); this run was given --package only — give --graph too to read it in the same run`], figures: null };
 
 // #722: Martin Ca/Ce/I per component. Instability comes from the cruise, so --graph only.
 function couplingTable(ctx) {
@@ -401,7 +403,7 @@ function couplingTable(ctx) {
 // threshold must be ruled in the project's settings, or it says so (exit 2).
 function forceableShare(ctx) {
   const a = ctx.args;
-  if (!a.package) return { state: 'NOT MEASURED', lines: ['forceable-share.js reads the TypeScript program, so it needs --package; this run was given --graph only'], figures: null };
+  if (!a.package) return { state: 'NOT MEASURED', lines: ['forceable-share.js reads the TypeScript program, so it needs --package; this run was given --graph only — give --package too to read it in the same run'], figures: null };
   return runTool('forceable-share.js', ['--design', a.design, '--package', ctx.measuredDir, ...(a.typescript ? ['--typescript', a.typescript] : []), ...settingsArgs(a)], [0]);
 }
 
@@ -437,16 +439,26 @@ function hotPaths(ctx) {
 }
 
 // ── the gate: the shipped guard on the same inputs ───────────────────────────────────────────
+// With both graphs given, the guard is run twice: once to judge (on the package, the graph the
+// hook builds) and once to compare the two (#774) — given both, the guard compares and does not judge.
 function runGuard(args) {
   const argv = [GUARD, '--design', args.design, '--baseline', args.baseline];
-  if (args.graph) argv.push('--graph', args.graph);
   if (args.package) argv.push('--package', args.package);
+  else argv.push('--graph', args.graph);
   if (args.ref) argv.push('--ref', args.ref);
   if (args.extractor) argv.push('--extractor', args.extractor);
   const r = spawnSync(process.execPath, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   const out = (r.stdout || '').trimEnd();
   const m = /examined (\d+) modules · (\d+) edges · design ([0-9a-f]{12})/.exec(out);
   return { status: r.status, out, stderr: (r.stderr || '').trim(), modules: m ? +m[1] : null, edges: m ? +m[2] : null, designId: m ? m[3] : null };
+}
+function runAgreement(args) {
+  const argv = [GUARD, '--design', args.design, '--graph', args.graph, '--package', args.package];
+  if (args.ref) argv.push('--ref', args.ref);
+  if (args.extractor) argv.push('--extractor', args.extractor);
+  const r = spawnSync(process.execPath, argv, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const out = (r.stdout || '').trimEnd();
+  return { status: r.status, out, agree: r.status === 0 && /^\s*AGREE — /m.test(out) };
 }
 
 // ── the borrowed control ─────────────────────────────────────────────────────────────────────
@@ -525,7 +537,7 @@ function main(argv, { now = new Date() } = {}) {
   if (bad.length) return stop(`unrecognised argument${bad.length > 1 ? 's' : ''} — ${bad.join(' · ')}`);
   if (args.list) return list(s => console.log(s));
   for (const k of ['project', 'design', 'baseline']) if (!args[k]) return stop(`--${k} is required (usage in the header of ${__filename})`);
-  if (!!args.graph === !!args.package) return stop('give exactly one of --graph <depcruise.json> or --package <dir>');
+  if (!args.graph && !args.package) return stop('give --graph <depcruise.json>, --package <dir>, or both (both feed the tools that read a cruise and those that read the TypeScript program in one run)');
   if (args.ref && !args.package) return stop('--ref names the commit a package is measured at, so it needs --package');
   if (args.borrowed && !args['borrowed-root']) return stop('--borrowed needs --borrowed-root');
 
@@ -548,9 +560,11 @@ function main(argv, { now = new Date() } = {}) {
   const designId = R.designId(design);
 
   // The graph this runner reads — built by the guard's own functions, at the same ref.
-  let graph, at = null, measuredDir = null, builtBy;
-  if (cruise) { graph = R.loadGraph(cruise, design); builtBy = `the analyser graph ${path.resolve(args.graph)}`; }
-  else {
+  // With both, the package graph is the one read (it is what the hook judges) and the cruise
+  // must be the same graph — the agreement step below — before any tool reads either.
+  let graph, at = null, measuredDir = null, builtBy, cruiseGraph = null;
+  if (cruise) { cruiseGraph = R.loadGraph(cruise, design); graph = cruiseGraph; builtBy = `the analyser graph ${path.resolve(args.graph)}`; }
+  if (args.package) {
     const G = require('./structure-guard.js');
     let pkgDir;
     try { pkgDir = fs.realpathSync(args.package); } catch { return stop(`no such package ${args.package}`); }
@@ -559,11 +573,14 @@ function main(argv, { now = new Date() } = {}) {
     const extractor = S.loadExtractor(args.extractor ? { extractor: args.extractor } : {}, measuredDir);
     const got = S.buildGraph({ pkgDir: measuredDir, design, extractor, cachePath: null, proposed: null });
     if (got.notMeasured) { if (at) at.cleanup(); return stop(got.notMeasured); }
-    graph = got.graph; builtBy = `the package ${pkgDir}${at ? ` at ${at.ref} (${at.sha.slice(0, 8)}) through git archive` : ' as it is on disk'}, graph built by ${got.stats.extractor}`;
+    graph = got.graph; builtBy = `the package ${pkgDir}${at ? ` at ${at.ref} (${at.sha.slice(0, 8)}) through git archive` : ' as it is on disk'}, graph built by ${got.stats.extractor}` +
+      (cruiseGraph ? `, and the analyser graph ${path.resolve(args.graph)}` : '');
   }
   const finish = code => { if (at) at.cleanup(); return code; };
   const why = R.notMeasured(graph);
   if (why) return finish(stop(why));
+  const whyCruise = cruiseGraph && cruiseGraph !== graph && R.notMeasured(cruiseGraph);
+  if (whyCruise) return finish(stop(`the analyser graph: ${whyCruise}`));
 
   // The commit measured. `commit` is set only when the run itself knows the commit (a --ref or a
   // checkout); a --subject-ref is a label the caller gives, and is used as given (#775).
@@ -587,16 +604,25 @@ function main(argv, { now = new Date() } = {}) {
     for (const l of guard.out.split('\n')) console.log(`  | ${l}`);
     return finish(2);
   }
+  const both = !!(cruiseGraph && args.package);
   const pairs = [
     ['the shipped guard examined', guard.modules, guard.edges],
     [`the baseline measured (${measured.written || 'no date'})`, measured.modules, measured.edges],
-    ['this runner\'s graph', graph.modules.size, graph.edges.length],
+    [both ? 'this runner\'s graph (the package)' : 'this runner\'s graph', graph.modules.size, graph.edges.length],
+    ...(both ? [['the analyser graph (--graph)', cruiseGraph.modules.size, cruiseGraph.edges.length]] : []),
   ];
-  const agree = pairs.every(([, m, e]) => m === pairs[0][1] && e === pairs[0][2]) && guard.designId === designId;
+  // Both given: the shipped guard compares the cruise with the package graph (modules, edges,
+  // re-exports, type-only, cycles), so equal counts over different edges still stop the run.
+  const agreement = both ? runAgreement(args) : null;
+  const agree = pairs.every(([, m, e]) => m === pairs[0][1] && e === pairs[0][2]) && guard.designId === designId && (!agreement || agreement.agree);
   if (!agree) {
     console.log(`${INSTRUMENT}: STOPPED — the graph is not the instrument's. Nothing is read and nothing is written.`);
     for (const [who, m, e] of pairs) console.log(`  ${who.padEnd(52)} ${String(m).padStart(6)} modules · ${String(e).padStart(6)} edges`);
     if (guard.designId !== designId) console.log(`  the guard judged design ${guard.designId}; this run reads design ${designId}`);
+    if (agreement && !agreement.agree) {
+      console.log(`  the cruise and the package graph DISAGREE (the shipped guard's comparison, exit ${agreement.status}):`);
+      for (const l of agreement.out.split('\n')) console.log(`  | ${l}`);
+    }
     console.log(`  inputs: design ${path.resolve(args.design)} · baseline ${path.resolve(args.baseline)} · ${builtBy}`);
     console.log('  A graph that differs from the one the baseline was measured on is another instrument: re-cruise it with the baseline\'s recipe, or re-measure the baseline (a person\'s decision).');
     return finish(3);
@@ -611,6 +637,10 @@ function main(argv, { now = new Date() } = {}) {
   print(PS.headline(settings));
   print(`validation  the shipped guard examined ${guard.modules} modules · ${guard.edges} edges under design ${guard.designId} = the baseline's measured ${measured.modules} · ${measured.edges} (${measured.written || 'no date'}) = this graph — the graph is the instrument's`);
   for (const l of guard.out.split('\n')) print(`  | ${l}`);
+  if (agreement) {
+    print('agreement   the shipped guard compared the cruise with the package graph: AGREE — the tools that read either are reading one graph');
+    for (const l of agreement.out.split('\n')) print(`  | ${l}`);
+  }
 
   const ctx = { args, design, graph, moves, measuredDir, borrowed: borrowedControl(args) };
   const results = {};
