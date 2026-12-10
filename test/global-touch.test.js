@@ -131,6 +131,7 @@ console.log('\nTHE EXTRACTOR ON REAL SOURCE — run when STRUCTURE_TS_FROM names
     put('src/visualizers/loadedSounds.ts', "export const names = () => Object.keys((globalThis as unknown as { soundMap: { get(): object } }).soundMap.get())\n");
     put('src/visualizers/viaWindow.ts', "export const a = (window as any).soundMap\nexport const b = globalThis['soundMap' as 'soundMap']\n");
     put('src/visualizers/forms.ts', "declare const w: any\nexport const c = (self!).soundMap\nexport const d = (<any>globalThis)['soundMap']\nexport const e = (globalThis satisfies object as any).soundMap\n");
+    put('src/visualizers/viaAlias.ts', "const g = globalThis as unknown as { soundMap?: { get(): object } }\nexport const keys = () => Object.keys(g.soundMap!.get())\n");
     put('src/visualizers/notGlobal.ts', "const soundMap = { get: () => ({}) }\nconst holder = { soundMap }\nexport const f = soundMap.get()\nexport const g = holder.soundMap\n// globalThis.soundMap in a comment\nexport const h = 'globalThis.soundMap'\n");
     const ex = S.tsExtractor(P);
     ok(!ex.notMeasured && /\+globals$/.test(ex.id), `the extractor id names that it reads globals (${ex.id || ex.notMeasured})`);
@@ -139,16 +140,17 @@ console.log('\nTHE EXTRACTOR ON REAL SOURCE — run when STRUCTURE_TS_FROM names
     ok(gl('src/visualizers/loadedSounds.ts').join() === 'soundMap', `t11 r3's read through a cast is read (${JSON.stringify(gl('src/visualizers/loadedSounds.ts'))})`);
     ok(gl('src/visualizers/viaWindow.ts').join() === 'soundMap', `window.X and a string-keyed globalThis['X'] are read (${JSON.stringify(gl('src/visualizers/viaWindow.ts'))})`);
     ok(gl('src/visualizers/forms.ts').join() === 'soundMap', `self!, <any>globalThis and satisfies are unwrapped (${JSON.stringify(gl('src/visualizers/forms.ts'))})`);
+    ok(gl('src/visualizers/viaAlias.ts').join() === 'soundMap', `a variable holding the global object is the global object (t11 r3's test wrote g.soundMap) (${JSON.stringify(gl('src/visualizers/viaAlias.ts'))})`);
     ok(gl('src/visualizers/notGlobal.ts').length === 0, `a local soundMap, a property of another object, a comment and a string are not globals (${JSON.stringify(gl('src/visualizers/notGlobal.ts'))})`);
     const d = BASE();
     const cache = path.join(DIR, 'cache.json');
     const b = S.buildGraph({ pkgDir: P, design: d, extractor: ex, cachePath: cache, proposed: null });
-    ok(b.graph.globalAccess instanceof Map && b.graph.globalAccess.size === 4, `the built graph carries each module's global accesses (${b.graph.globalAccess && [...b.graph.globalAccess.keys()].join(', ')})`);
+    ok(b.graph.globalAccess instanceof Map && b.graph.globalAccess.size === 5, `the built graph carries each module's global accesses (${b.graph.globalAccess && [...b.graph.globalAccess.keys()].join(', ')})`);
     const keys = R.owners(b.graph, d).found.map(f => f.key).sort();
-    ok(keys.join() === 'src/visualizers/forms.ts -> @strudel/webaudio,src/visualizers/loadedSounds.ts -> @strudel/webaudio,src/visualizers/viaWindow.ts -> @strudel/webaudio',
-       `end to end: the three visualizers readers are found, the engine writer and the non-global file are not (${keys.join(' | ')})`);
+    ok(keys.join() === 'src/visualizers/forms.ts -> @strudel/webaudio,src/visualizers/loadedSounds.ts -> @strudel/webaudio,src/visualizers/viaAlias.ts -> @strudel/webaudio,src/visualizers/viaWindow.ts -> @strudel/webaudio',
+       `end to end: the four visualizers readers are found, the engine writer and the non-global file are not (${keys.join(' | ')})`);
     const again = S.buildGraph({ pkgDir: P, design: d, extractor: ex, cachePath: cache, proposed: null });
-    ok(again.stats.cacheValid && again.stats.extracted === 0 && again.graph.globalAccess.size === 4, 'a cached build keeps the global accesses (nothing re-extracted)');
+    ok(again.stats.cacheValid && again.stats.extracted === 0 && again.graph.globalAccess.size === 5, 'a cached build keeps the global accesses (nothing re-extracted)');
     // A cache written before globals were read (format 2, no `globals` field) must rebuild, not read as "reads none".
     const old = JSON.parse(fs.readFileSync(cache, 'utf8'));
     for (const f of Object.values(old.files)) delete f.globals;

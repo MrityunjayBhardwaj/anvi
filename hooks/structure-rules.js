@@ -848,7 +848,8 @@ function homesOf(entry) {
 // A library the ledger gives to one component may be imported by that component alone. A second
 // toucher is a NEW violation keyed `module -> package`, so the hook's "starts in the edited
 // file" filter works unchanged, and the refusal names the owner. Judged only where the static
-// guard is the gatekeeper and its predicate is the import (gatekeeperOf): a library of reach
+// guard is the gatekeeper and its predicate is the import — or a read of a global the row names
+// (#801, below) — (gatekeeperOf): a library of reach
 // `process`. Everything else is COUNTED apart, never folded into "allowed": a framework (judged,
 // never a violation), a row with no owner yet ("couldn't tell", listed with its touchers), a row
 // another gatekeeper holds, a package the ledger does not list, a module no component claims.

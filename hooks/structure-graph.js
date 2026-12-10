@@ -95,8 +95,9 @@ const inCorpus = (rel, design) => {
 // access or a string-keyed element access whose object, once parentheses, `as`, `satisfies`, `!`
 // and `<T>` are unwrapped, is the identifier `globalThis`, `window` or `self`. Reads and writes
 // both count for the graph — a write outside the owner replaces the library's object, which is a
-// touch too. A bare identifier (`soundMap` with no object) is not seen: it is indistinguishable
-// here from a local name, and the owner rule says so wherever it judges globals. ONE predicate:
+// touch too. A variable holding the global object counts as the global object (below). A bare
+// identifier (`soundMap` with no object) is not seen: it is indistinguishable here from a local
+// name, and the owner rule says so wherever it judges globals. ONE predicate:
 // the ownership index (scripts/ownership-index.js) calls this too, so the two cannot drift apart.
 // Returns every access: { name, node, write } (`write` when it is the left side of `=`).
 const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
@@ -107,7 +108,18 @@ function globalAccessesOf(ts, sf) {
                  ts.isTypeAssertionExpression(e) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(e)))) e = e.expression;
     return e;
   };
-  const onGlobal = e => { const x = unwrap(e); return !!x && ts.isIdentifier(x) && GLOBAL_OBJECTS.has(x.text); };
+  const isGlobalObject = e => { const x = unwrap(e); return !!x && ts.isIdentifier(x) && GLOBAL_OBJECTS.has(x.text); };
+  // A variable that holds the global object (`const g = globalThis as unknown as {…}`; t11 r3's own
+  // test wrote `g.soundMap = …`) is the global object too, within the file that declares it. By
+  // name, so a later local of the same name in another scope is read as the global as well: the
+  // over-reach errs toward seeing a touch, which a baseline or a review can clear.
+  const aliases = new Set();
+  const collect = n => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isGlobalObject(n.initializer)) aliases.add(n.name.text);
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
+  const onGlobal = e => { const x = unwrap(e); return !!x && ts.isIdentifier(x) && (GLOBAL_OBJECTS.has(x.text) || aliases.has(x.text)); };
   const isWrite = n => { let p = n.parent; while (p && ts.isParenthesizedExpression(p)) { n = p; p = p.parent; }
     return !!p && ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === ts.SyntaxKind.EqualsToken; };
   const visit = n => {

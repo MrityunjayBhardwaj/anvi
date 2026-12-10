@@ -276,9 +276,10 @@ function refusalText(pkgName, rel, fresh, examined, pkgDir, entry, design, workt
       : `ask ${f.owner} for what you need instead of reading the field here; an existing count may only fall. `) +
       `Or revise the ledger: change resources["${f.row}"] in ${entry.design}. That is the user's decision — ask them.`);
   }
-  const what = fresh.every(f => f.rule === 'door' || f.rule === 'reads') ? 'reach' : 'import';
+  // A read through a global (#801) is a reach, not an import: the file names no package.
+  const what = fresh.every(f => f.rule === 'door' || f.rule === 'reads' || f.via) ? 'reach' : 'import';
   const plural = fresh.length === 1 ? what : what === 'reach' ? 'reaches' : 'imports';
-  return `BLOCKED: this edit to ${rel} adds ${fresh.length} ${plural} that erode ${pkgName}'s declared structure:\n` +
+  return `BLOCKED: this edit to ${rel} adds ${fresh.length} ${plural} that erode${fresh.length === 1 ? 's' : ''} ${pkgName}'s declared structure:\n` +
     lines.join('\n') + '\n' +
     // The design id is in the refusal itself (#536): refusals are counted per design version, and
     // the transcript is the only record a refusal leaves.
