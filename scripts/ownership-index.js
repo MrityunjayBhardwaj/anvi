@@ -652,7 +652,7 @@ function ledgerFacts(ix, { syntax = [], define = [] } = {}) {
 // PLACE (#723): the algorithm is scripts/place.js; this prints it over the index's signatures.
 function placeReport({ print, sig, design, settings, task, args, json, weights, band, opt }) {
   const opts = PL.placeOpts(settings);
-  const floor = { minRate: PS.need(settings, 'placement.leaveOneOut.minRate').value, minJobs: PS.need(settings, 'placement.leaveOneOut.minJobs').value };
+  const floor = PL.floorOf(settings);
   const ow = PL.ownersOf(sig, design, { seeds: true });
   json.place = { settingsId: settings.id, opts };
   print('');

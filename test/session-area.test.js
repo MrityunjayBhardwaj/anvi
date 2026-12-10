@@ -26,6 +26,7 @@ const ok = (cond, msg) => cond ? (pass++, console.log(`  ✓ ${msg}`)) : (fail++
 const ROOT = path.join(__dirname, '..');
 const PL = require(path.join(ROOT, 'scripts', 'place.js'));
 const SA = require(path.join(ROOT, 'scripts', 'session-area.js'));
+const PS = require(path.join(ROOT, 'scripts', 'project-settings.js'));
 const HOOK = path.join(ROOT, 'hooks', 'session-area-start.js');
 const SCRIPT = path.join(ROOT, 'scripts', 'session-area.js');
 const DIR = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'anvi-area-')));
@@ -73,6 +74,17 @@ console.log('\n1. THE READING AND ITS BLOCK — runs everywhere:');
   // cached one from another version, a hand-built one) still names no owner under NO EXISTING HOME.
   const forced = SA.render({ ...far.r, candidates: [{ owner: 'engine', source: 'ruled', doors: [], d: { resources: 0.9 } }] });
   ok(!/\bengine\b/.test(forced), 'NO EXISTING HOME names no owner even when the reading carries a candidate');
+
+  // HELD (#795): below the floor nothing is read from PLACE — no owner, no candidate, the gate said.
+  const gate = { open: false, k: 2, n: 10, verdict: 'below the floor', line: '2 of 10 = 0.200 — BELOW the floor 0.8' };
+  const heldR = SA.readingOf(PL.held(gate), owners, OPTS, [], META);
+  const heldB = SA.render(heldR, { taskPath: '/t.json', ms: 5, cache: 'miss' });
+  all.push(heldB);
+  ok(heldR.outcome === 'held' && /outcome: HELD — the proposer is held — leave-one-out recovers 2 of 10 = 0\.200 — BELOW the floor 0\.8/.test(heldB), `HELD: k of n and the floor said (${outcomeLine(heldB)})`);
+  ok(!/\bengine\b|\bviz\b/.test(heldB) && !/top candidate homes/.test(heldB) && !/COULDN'T TELL/.test(heldB),
+     'HELD names no owner and no candidate, and is never printed as COULDN\'T TELL');
+  const gNo = PL.gateOf(sig, design, OPTS, PS.load({ defaultsOnly: true }));
+  ok(!gNo.open && gNo.verdict === 'not judged', `the gate fails closed with no floor ruled (${gNo.line})`);
 
   // A view that disagrees with the lead, far from central: couldn't tell, with the disagreement.
   const dis = block(TV({ resources: { 'lib:a': 1, 'lib:zz': 2 }, calls: { 'calls:q#q': 1 } }));
@@ -234,7 +246,7 @@ const hookBlocks = [];
   ok(hookBlocks.every(b => b.length > 0 && b.length <= SA.MAX_CHARS && b.split('\n')[0].includes('TASK AREA')), `every hook block is one block headed TASK AREA, under the cap (${hookBlocks.length} blocks)`);
 }
 
-const GATED = 6;
+const GATED = 7;
 console.log('\n4. THE HOOK ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM names a directory TypeScript 5 resolves from:');
 {
   const from = process.env.STRUCTURE_TS_FROM;
@@ -250,7 +262,10 @@ console.log('\n4. THE HOOK ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
     const D = { ...ledger, resources: { ...ledger.resources, 'src/engine/a.ts#loadSound': { kind: 'door', reach: 'process', owner: 'engine' } },
       jobs: { load: job('engine', ['snd'], ['src/engine/a.ts#loadSound']), draw: job('viz', ['p5']) } };
     const designFile = put(DIR, 'ts-ledger.json', JSON.stringify(D));
-    const H = home('h-ts', { packages: [{ dir: pkg, design: designFile }], project: R, tasks: {
+    // These cases test the reading, so the project rules a leave-one-out floor of 0 (any recovery
+    // meets it); the proposer is held below a floor (#795), which has its own case at the end.
+    const floor0 = { settings: { 'placement.leaveOneOut.minRate': { value: 0, ruled: '2026-12-10', why: 'fixture' }, 'placement.leaveOneOut.minJobs': { value: 1, ruled: '2026-12-10', why: 'fixture' } } };
+    const H = home('h-ts', { packages: [{ dir: pkg, design: designFile }], project: R, settings: floor0, tasks: {
       'feat__near.json': { id: 'near', about: 'load a sound', resources: ['snd'] },
       'feat__split.json': { id: 'split', about: 'draw a loaded sound', resources: ['snd', 'p5'] },
       'feat__far.json': { id: 'far', about: 'export a pdf', resources: ['jspdf'] } } });
@@ -270,6 +285,11 @@ console.log('\n4. THE HOOK ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
     git(R, 'checkout', '-q', '-b', 'feat/far');
     r = fire(H, R, env);
     ok(/outcome: NO EXISTING HOME/.test(r.ctx) && !/\bengine\b|\bviz\b/.test(r.ctx), `far from every owner: NO EXISTING HOME, no owner named (${outcomeLine(r.ctx)})`);
+    // HELD end to end: the same project with no floor ruled says HELD at session start, naming no owner.
+    const H0 = home('h-ts-held', { packages: [{ dir: pkg, design: designFile }], project: R, tasks: { 'feat__far.json': { id: 'near-held', about: 'load a sound', resources: ['snd'] } } });
+    r = fire(H0, R, env);
+    ok(/outcome: HELD — the proposer is held — leave-one-out recovers \d+ of 2 — NOT JUDGED: the floor is not ruled/.test(r.ctx) && !/top candidate homes/.test(r.ctx),
+      `no floor ruled: the session-start reading is HELD, no candidate (${outcomeLine(r.ctx)})`);
     const ran = pass + fail - before;
     ok(ran + 1 === GATED, `the skip count matches the cases this block runs (${ran + 1} of ${GATED})`);
   }

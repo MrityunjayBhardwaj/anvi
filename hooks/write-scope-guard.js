@@ -199,6 +199,9 @@ function evaluate(payload, deps) {
   if (nowId !== rec.designId || nowJobs !== rec.jobsHash) return { decision: 'notice', kind: 'ws-stale', why: 'stale',
     text: `write scope: NOT MEASURED — the design changed since this task was placed (design ${rec.designId} → ${nowId}, jobs ${rec.jobsHash} → ${nowJobs}), ` +
       `so the radius may be wrong either way; writes are not scope-checked until the task is placed again:\n  node ${SCRIPT} --place … (the same task)` };
+  // Held (#795) is read after staleness: ruling more jobs changes the design, and then the task is re-placed.
+  if (rec.outcome === 'held') return { decision: 'notice', kind: 'ws-held', why: 'held',
+    text: `write scope: HELD — no radius was drawn for this task: ${rec.why}. Writes are not scope-checked until the proposer meets its floor.` };
   if (!scopeChecked(rel, design, S)) return { decision: 'notice', kind: 'ws-corpus', why: 'outside the corpus',
     text: `write scope: ${rel} is outside the ledger's corpus (not a script under the design root), so it is not scope-checked; jobs are read from scripts only.` };
 

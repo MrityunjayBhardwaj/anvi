@@ -24,7 +24,9 @@
 //   node scripts/derive-area.js --design <design.json> --package <dir> --issue <n> --task <task.json>
 //     [--typescript <dir>] [--project <name> | --settings <file>] [--out <areas dir>]
 //   The task is { id, about, resources: [...], files: [...] }, as ownership-index.js --task reads it.
-// Exit: 0 an area derived · 1 NO AREA (the record says why; written with --out) · 2 NOT MEASURED.
+// Exit: 0 an area derived · 1 NO AREA (the record says why; written with --out) · 2 NOT MEASURED
+//   · 4 HELD: the proposer recovers below its ruled leave-one-out floor (#795), so no area is derived;
+//     the record (outcome "held") is read by the merge check as not judged, never as no area.
 
 'use strict';
 
@@ -94,8 +96,11 @@ function main(argv) {
   const opts = PL.placeOpts(settings);
   const ow = PL.ownersOf(sig, design, { seeds: true });
   const tv = PL.taskVector(sig, design, task, { weights });
-  const p = ow.owners.length ? PL.place(tv.vec, ow.owners, opts) : { outcome: 'not placed', why: 'no owner has a prototype: 0 ruled jobs with a member file and 0 seeded owners', views: [] };
-  const a = areaFromPlacement(p, design, sig);
+  // Held below the leave-one-out floor (#795): no area is derived from PLACE until it is met.
+  const gate = ow.owners.length ? PL.gateOf(sig, design, opts, settings) : null;
+  const p = !ow.owners.length ? { outcome: 'not placed', why: 'no owner has a prototype: 0 ruled jobs with a member file and 0 seeded owners', views: [] }
+    : !gate.open ? PL.held(gate) : PL.place(tv.vec, ow.owners, opts);
+  const a = p.outcome === 'held' ? { none: p.why } : areaFromPlacement(p, design, sig);
   const head = spawnSync('git', ['-C', pkgDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
   const record = {
     issue: Number(args.issue), designId: R.designId(design), settingsId: settings.id, derived: new Date().toISOString().slice(0, 10),
@@ -115,6 +120,8 @@ function main(argv) {
   if (record.area) {
     out(`  area: ${record.area.jobs.length === 1 ? 'job' : 'jobs'} ${record.area.jobs.join(', ')} — ${record.area.files.length} file${record.area.files.length === 1 ? '' : 's'}:`);
     for (const f of record.area.files) out(`    ${f}`);
+  } else if (p.outcome === 'held') {
+    out(`  HELD — no area is derived from a proposer below its floor; the merge check reads this record as not judged, never as no area`);
   } else {
     out(`  NO AREA — ${record.why}`);
   }
@@ -124,7 +131,7 @@ function main(argv) {
     fs.writeFileSync(file, JSON.stringify(record, null, 1) + '\n');
     out(`  written: ${file}`);
   }
-  return record.area ? 0 : 1;
+  return record.area ? 0 : p.outcome === 'held' ? 4 : 1;
 }
 
 if (require.main === module) {

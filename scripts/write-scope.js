@@ -38,7 +38,9 @@
 // Exit: 0 a radius is drawn (or shown, or widened) · 3 placed, but the outcome needs the owner's
 //       ruling (couldn't tell, no existing home, new job): writes in the package are refused until
 //       the owner rules or the task is widened · 2 NOT MEASURED (bad arguments, no TypeScript 5, an
-//       unreadable design, nothing PLACE could look at — the last is recorded so the hook says so).
+//       unreadable design, nothing PLACE could look at — the last is recorded so the hook says so)
+//       · 4 HELD: the proposer recovers below its ruled leave-one-out floor, so no radius is drawn
+//       from it (#795); recorded, and the hook says so and does not judge writes in the package.
 
 'use strict';
 
@@ -137,7 +139,7 @@ function recordFor({ sid, pkgDir, designPath, design, settingsId, typescript, ta
     outcome: p.outcome, why: p.why || null, describe: PL.describe(p),
     disagreement: (p.disagreement || []).map(x => `${x.view} says ${x.verdict === 'far' ? 'far' : x.owners.join('+')} (${x.d.toFixed(3)}), ${p.lead} says ${x.lead.verdict === 'far' ? 'far' : x.lead.owners.join('+')} (${x.lead.d.toFixed(3)})`),
     views: PL.viewLines(p, ''),
-    radius: p.outcome === 'not placed' ? null : radius,
+    radius: p.outcome === 'not placed' || p.outcome === 'held' ? null : radius,
     // A home the placement named with no ruled job near the task: "new job in O", or a split side.
     jobless: p.outcome === 'home' && !p.job ? [p.home] : p.outcome === 'split' ? p.split.filter(s => !s.job).map(s => s.owner) : [],
     notes, ruledJobs,
@@ -178,7 +180,10 @@ function place(a, out) {
   const opts = PL.placeOpts(settings);
   const ow = PL.ownersOf(sig, design, { seeds: true });
   const tv = PL.taskVector(sig, design, task, { weights });
-  const p = ow.owners.length ? PL.place(tv.vec, ow.owners, opts) : { outcome: 'not placed', why: 'no owner has a prototype (0 ruled jobs with a member file, 0 seeded owners)', views: [] };
+  // Held below the leave-one-out floor (#795): no radius is drawn from PLACE until it is met.
+  const gate = ow.owners.length ? PL.gateOf(sig, design, opts, settings) : null;
+  const p = !ow.owners.length ? { outcome: 'not placed', why: 'no owner has a prototype (0 ruled jobs with a member file, 0 seeded owners)', views: [] }
+    : !gate.open ? PL.held(gate) : PL.place(tv.vec, ow.owners, opts);
   const { radius, ruledJobs, notes } = radiusFor({ p, sig, design, task, ix, changesDoors: split(a['changes-door']), pkgDir });
 
   const dir = STATE_DIR();
@@ -198,6 +203,11 @@ function place(a, out) {
     out(`${mark}  radius: NOT MEASURED — PLACE could not look; the hook will say so and not judge writes in this package`);
     out(`${mark}  record: ${file}`);
     return 2;
+  }
+  if (p.outcome === 'held') {
+    out(`${mark}  radius: HELD — no radius is drawn from a proposer below its floor; the hook will say so and not judge writes in this package`);
+    out(`${mark}  record: ${file}`);
+    return 4;
   }
   out(`${mark}  ${WS.sizeLine(rec)}`);
   out(`${mark}  the radius:`);

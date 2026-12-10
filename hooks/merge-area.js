@@ -115,6 +115,9 @@ function judgeArea({ view, prefix, designId, read }) {
     if (r.absent) { missing.push(`#${n} has no area record (${r.file})`); continue; }
     const rec = r.record || {};
     if (rec.designId !== designId) { missing.push(`#${n}'s area was derived under design ${rec.designId || '(none)'}, but the package is armed under ${designId}`); continue; }
+    // A HELD record (#795): the proposer is below its floor, so no area was derived from it. Not
+    // judged, and said so; refusing here would build a merge decision on the held proposer.
+    if (rec.outcome === 'held') return { ...base, outcome: 'not-measured', why: `the area of issue #${n} is HELD — ${rec.why || 'the proposer is below its floor'}` };
     if (!rec.area || !Array.isArray(rec.area.files) || !Array.isArray(rec.area.jobs)) { missing.push(`#${n} has no area: ${rec.why || 'the record holds none'}`); continue; }
     for (const j of rec.area.jobs) jobs.add(j);
     for (const f of rec.area.files) areaFiles.add(f);
