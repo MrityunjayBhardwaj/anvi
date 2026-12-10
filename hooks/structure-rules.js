@@ -895,7 +895,7 @@ function owners(graph, design) {
   // Judged under the same gate as the import (an owned library the static guard holds). When the
   // graph could not read global accesses (one built from the analyser's output), every named global
   // is listed in `globalsUnread`: never "nobody reads it". A bare identifier (`soundMap` without
-  // `globalThis.`) is not seen by any graph, and `globalsBare` says so on every run that has globals.
+  // `globalThis.`) is not seen by any graph; the report's globals line says so on every run.
   const published = new Map();
   for (const [id, r] of Object.entries(res))
     if (isObject(r) && r.kind === 'library' && r.owner && Array.isArray(r.globals)) for (const g of r.globals) published.set(g, { id, row: r });
