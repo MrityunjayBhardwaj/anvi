@@ -162,6 +162,54 @@ console.log('\nTHE EXTRACTOR ON REAL SOURCE — run when STRUCTURE_TS_FROM names
   }
 }
 
+console.log('\nTHE OWNERSHIP INDEX — the check names a published global the row lacks, and a read of a row global is a touch (STRUCTURE_TS_FROM):');
+{
+  const { spawnSync } = require('child_process');
+  const from = process.env.STRUCTURE_TS_FROM;
+  let tsDir = null;
+  try { tsDir = from && path.dirname(require.resolve('typescript/package.json', { paths: [from] })); } catch { tsDir = null; }
+  if (!tsDir) console.log(`  – NOT MEASURED here: ${from ? `no TypeScript resolvable from ${from}` : 'STRUCTURE_TS_FROM is not set'}`);
+  else {
+    const P = path.join(DIR, 'pkg-index');
+    const put = (rel, text) => { const f = path.join(P, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+    fs.mkdirSync(path.join(P, 'node_modules'), { recursive: true });
+    fs.symlinkSync(tsDir, path.join(P, 'node_modules', 'typescript'));
+    put('tsconfig.json', JSON.stringify({ compilerOptions: { target: 'ES2020', module: 'ESNext', moduleResolution: 'bundler', strict: false }, include: ['src'] }));
+    // The engine's shape: a dynamic import bound by position, a const holding a member read, published.
+    put('src/engine/StrudelEngine.ts', "export async function start() {\n  const [core, webaudioMod] = await Promise.all([import('@strudel/core'), import('@strudel/webaudio')])\n" +
+      "  const soundMapRef = (webaudioMod as any).soundMap\n  ;(globalThis as unknown as { soundMap?: unknown }).soundMap = soundMapRef\n  return core\n}\n");
+    put('src/engine/shim.ts', "export function shim() { (globalThis as any).devicePixelRatio = 2 }\n");
+    // A member read written in place, with no const between (`window.x = mod.member`).
+    put('src/engine/direct.ts', "import * as wa from '@strudel/webaudio'\nexport function pub() { (window as any).audioCtx = (wa as any).getAudioContext }\n");
+    put('src/visualizers/loadedSounds.ts', "export const names = () => Object.keys((globalThis as any).soundMap.get())\n");
+    put('src/workspace/plain.ts', "export const n = 1\n");
+    const run = (design, tag) => {
+      const df = path.join(DIR, `design-${tag}.json`), jf = path.join(DIR, `index-${tag}.json`);
+      fs.writeFileSync(df, JSON.stringify(design));
+      const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'ownership-index.js'), '--design', df, '--package', P, '--typescript', P, '--json', jf],
+        { encoding: 'utf8', timeout: 120000 });
+      let j = null; try { j = JSON.parse(fs.readFileSync(jf, 'utf8')); } catch { j = null; }
+      return { out: r.stdout + r.stderr, status: r.status, j };
+    };
+    const without = BASE(); delete without.resources['@strudel/webaudio'].globals;
+    const a = run(without, 'without');
+    ok(a.status === 0 && /NOT ON THE ROW: engine publishes @strudel\/webaudio as the global "soundMap" \(src\/engine\/StrudelEngine\.ts:4\)/.test(a.out),
+       `with no globals on the row, the engine's write is traced through the destructured import and the const, and named (${(a.out.match(/.*NOT ON THE ROW.*/) || [a.out.slice(-300)])[0]})`);
+    ok(/not traced to a package: src\/engine\/shim\.ts:1 writes the global "devicePixelRatio"/.test(a.out), 'a write of a local value is reported as not traced, never as a library');
+    ok(/NOT ON THE ROW: engine publishes @strudel\/webaudio as the global "audioCtx" \(src\/engine\/direct\.ts:2\)/.test(a.out),
+       'a member read of a bound import written straight to a global is traced too');
+    const touchOf = (j, f) => ((j && j.ledgerFacts && j.ledgerFacts.touches) || []).find(t => t.file === f) || { direct: [] };
+    ok(!touchOf(a.j, 'src/visualizers/loadedSounds.ts').direct.includes('lib:@strudel/webaudio'), 'and without the row naming it, the read is no touch (the gap the check names)');
+    const b = run(BASE(), 'with');
+    ok(b.status === 0 && !/NOT ON THE ROW: [^\n]*"soundMap"/.test(b.out) && /1 owner write on its row/.test(b.out) && /NOT ON THE ROW: engine publishes @strudel\/webaudio as the global "audioCtx"/.test(b.out), `with soundMap on the row it is no longer named, and audioCtx (not on the row) still is (${(b.out.match(/.*globals:.*/) || [''])[0].trim()})`);
+    ok(touchOf(b.j, 'src/visualizers/loadedSounds.ts').direct.includes('lib:@strudel/webaudio'),
+       `a visualizers read of the row's global is a direct touch in the ledger facts (${JSON.stringify(touchOf(b.j, 'src/visualizers/loadedSounds.ts').direct)})`);
+    ok(!touchOf(b.j, 'src/workspace/plain.ts').direct.length, 'a file that reads no global touches nothing');
+    ok(b.j && b.j.ledgerFacts.globals && b.j.ledgerFacts.globals.onRow.length === 1 && b.j.ledgerFacts.globals.readsOfRowGlobals === 1,
+       `the ledger facts carry the check (${JSON.stringify(b.j && b.j.ledgerFacts.globals && { onRow: b.j.ledgerFacts.globals.onRow.length, reads: b.j.ledgerFacts.globals.readsOfRowGlobals })})`);
+  }
+}
+
 try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* best effort */ }
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

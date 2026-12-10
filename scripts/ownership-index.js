@@ -564,6 +564,37 @@ function build({ ts, pkgDir, design, oldProgram, cache }) {
     }).sort((a, b) => b.refs - a.refs || (a.name < b.name ? -1 : 1)) };
   };
 
+  // ── globals (#801) ────────────────────────────────────────────────────────────────────────────
+  // Every access to a property of the global object, by the graph's own predicate
+  // (structure-graph.js globalAccessesOf), so the guard and this index see the same accesses. A
+  // WRITE names the library it publishes when its value traces to a package binding: a name the
+  // tracer bound (which includes a const declared from a member read of one, `const ref =
+  // webaudioMod.soundMap`), or a member read of a bound name in place (`globalThis.soundMap =
+  // webaudioMod.soundMap`). Otherwise its library is null: not traced, never "none".
+  // A READ of a global a ledger row names is a touch of that row's library (ruled 2026-12-04,
+  // #741): it joins the direct features as `lib:<row>` (signature-vectors.js eachDirect), so the
+  // signatures, the ledger facts and the live test's out-of-home count all read it.
+  const published = new Map();
+  const rows = design && design.resources && typeof design.resources === 'object' ? design.resources : {};
+  for (const [id, r] of Object.entries(rows))
+    if (r && r.kind === 'library' && r.owner && Array.isArray(r.globals)) for (const g of r.globals) published.set(g, { row: id, owner: r.owner });
+  const packageOfValue = e => {
+    e = strip(e);
+    while (e && (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e))) e = strip(e.expression);
+    if (!e || !ts.isIdentifier(e)) return null;
+    let sym = null; try { sym = checker.getSymbolAtLocation(e); } catch { sym = null; }
+    const b = sym && (bindings.get(sym) || bindings.get(resolve(sym)));
+    return b ? b.pkg : null;
+  };
+  const globalWrites = [], globalReads = [];
+  for (const sf of files) for (const a of S.globalAccessesOf(ts, sf)) {
+    const rec = { name: a.name, file: relOf(sf.fileName), component: compOf(sf), site: site(sf, a.node) };
+    if (!a.write) { globalReads.push(rec); continue; }
+    let n = a.node; while (n.parent && ts.isParenthesizedExpression(n.parent)) n = n.parent;
+    globalWrites.push({ ...rec, pkg: n.parent && ts.isBinaryExpression(n.parent) ? packageOfValue(n.parent.right) : null });
+  }
+  const globalUses = globalReads.filter(r => published.has(r.name)).map(r => ({ ...r, fn: null, pkg: published.get(r.name).row }));
+
   // A passthrough declares nothing: every statement imports or re-exports. Its doors forward
   // another file's code and never count as ownership (design rule 7). A file with no statements
   // at all is not a passthrough; it is empty.
@@ -576,7 +607,7 @@ function build({ ts, pkgDir, design, oldProgram, cache }) {
   }
 
   return { computedLoads, program, made, files, corpusRel, identifiers, bindings, uses, escapes, unbound, states, definitions, anyCallsOf, callersOf, compOf, relOf, followedIntoParameter,
-    crossRefs, declNames, passthrough, compOfRel: rel => of(rel) || '(unmapped)' };
+    crossRefs, declNames, passthrough, compOfRel: rel => of(rel) || '(unmapped)', globalWrites, globalReads, globalUses, publishedGlobals: published };
 }
 
 // ── ledger facts (#710, ledger v1) ───────────────────────────────────────────────────────────
@@ -585,7 +616,7 @@ function build({ ts, pkgDir, design, oldProgram, cache }) {
 // The design id of the file → component mapping alone (root, excludes, components' dirs and files).
 const mappingId = design => R.designId({ root: design.root, excludes: design.excludes, components: design.components, allowed: [] });
 const sortObj = o => Object.fromEntries(Object.entries(o).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-function ledgerFacts(ix, { syntax = [], define = [] } = {}) {
+function ledgerFacts(ix, { syntax = [], define = [], design = null } = {}) {
   const inc = (o, k, n = 1) => { o[k] = (o[k] || 0) + n; };
   const states = ix.states.map(st => {
     const writers = {}, writerFiles = {}, readers = {};
@@ -646,7 +677,29 @@ function ledgerFacts(ix, { syntax = [], define = [] } = {}) {
   SV.eachDirect(ix, (file, fn, feature) => { const s = touch.get(file); if (s) s.add(feature); });
   const touches = [...touch].map(([file, s]) => ({ file, component: ix.compOfRel(file), passthrough: ix.passthrough.has(file), direct: [...s].sort() }))
     .sort((a, b) => a.file < b.file ? -1 : 1);
-  return { states, exports: exportsOut.sort((a, b) => a.id < b.id ? -1 : 1), reexports, couldNotLook, packages: sortObj(packages), syntax: syntaxOut, definitions, touches };
+  return { states, exports: exportsOut.sort((a, b) => a.id < b.id ? -1 : 1), reexports, couldNotLook, packages: sortObj(packages), syntax: syntaxOut, definitions, touches,
+    globals: globalsCheck(ix, design) };
+}
+
+// THE GLOBALS CHECK (#801): every global an owner publishes from its own row's library must be on
+// that row, or a read of it elsewhere is no touch at all. Each write is classed: `onRow` (named by
+// the row of the library it publishes), `notOnRow` (an owner publishing its row's library under a
+// name the row does not list — the row needs it), `otherComponent` (a write from outside the
+// library's owner: itself a touch when the global is on the row, else reported), and `untraced`
+// (the value's library could not be traced — could not tell, never "none").
+function globalsCheck(ix, design) {
+  const rows = design && design.resources && typeof design.resources === 'object' ? design.resources : {};
+  const out = { onRow: [], notOnRow: [], otherComponent: [], untraced: [], readsOfRowGlobals: (ix.globalUses || []).length };
+  for (const w of ix.globalWrites || []) {
+    if (!w.pkg) { out.untraced.push(w); continue; }
+    const hit = R.rowFor(rows, w.pkg);
+    if (!hit || hit.row.kind !== 'library' || !hit.row.owner) continue;
+    const listed = Array.isArray(hit.row.globals) && hit.row.globals.includes(w.name);
+    const rec = { ...w, row: hit.id, owner: hit.row.owner };
+    if (w.component !== hit.row.owner) out.otherComponent.push(rec);
+    else (listed ? out.onRow : out.notOnRow).push(rec);
+  }
+  return out;
 }
 
 // PLACE (#723): the algorithm is scripts/place.js; this prints it over the index's signatures.
@@ -1013,8 +1066,21 @@ function main(argv) {
   print('SUMMARY');
   print(`  ${ix.files.length} files · ${ix.bindings.size} package bindings · ${ix.uses.length} member uses · ${ix.states.length} module states · ` +
     `${ix.escapes.length + ix.unbound.length} package uses not followed · ${escaped.length} states that escape`);
+  // The globals check (#801), every run, zero included: a library an owner publishes under a name
+  // its row does not list would make every read of it elsewhere invisible as a touch.
+  {
+    const gc = globalsCheck(ix, design);
+    const named = [...(ix.publishedGlobals || new Map()).keys()].sort();
+    print(`  globals: ${(ix.globalWrites || []).length} writes and ${(ix.globalReads || []).length} reads on globalThis/window/self · ` +
+      `rows name ${named.length ? named.join(', ') : 'none'} · ${gc.readsOfRowGlobals} read${gc.readsOfRowGlobals === 1 ? '' : 's'} of them counted as touches · ` +
+      `${gc.onRow.length} owner write${gc.onRow.length === 1 ? '' : 's'} on its row · ${gc.untraced.length} write${gc.untraced.length === 1 ? '' : 's'} not traced to a package (a local value, or a binding the tracer does not follow)`);
+    for (const w of gc.notOnRow) print(`    NOT ON THE ROW: ${w.owner} publishes ${w.row} as the global "${w.name}" (${w.site}) — add it to the row's "globals", or a read of it elsewhere is no touch`);
+    for (const w of gc.otherComponent) print(`    published outside its owner: ${w.component} writes ${w.row} to the global "${w.name}" (${w.site}); ${w.owner} owns it`);
+    for (const w of gc.untraced.slice(0, 10)) print(`    not traced to a package: ${w.site} writes the global "${w.name}"`);
+    if (gc.untraced.length > 10) print(`    … and ${gc.untraced.length - 10} more`);
+  }
   if (args.json) {
-    json.ledgerFacts = ledgerFacts(ix, { syntax: args.syntax.filter(q => /^[^#]+#[^#]+$/.test(q)), define: args.define });
+    json.ledgerFacts = ledgerFacts(ix, { syntax: args.syntax.filter(q => /^[^#]+#[^#]+$/.test(q)), define: args.define, design });
     const lf = json.ledgerFacts;
     print(`  ledger facts: ${lf.states.length} module states · ${lf.exports.length} exports referenced from another file (declared there; ${lf.reexports} re-exports counted apart` +
       `${lf.couldNotLook ? `, ${lf.couldNotLook} files COULD NOT LOOK` : ''}) · ${Object.keys(lf.packages).length} packages with member uses · ${lf.syntax.length} syntax queries`);

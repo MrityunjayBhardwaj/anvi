@@ -63,6 +63,9 @@ const cosineDistance = (a, b) => {
 function eachDirect(ix, cb) {
   for (const b of ix.bindings.values()) cb(b.site.replace(/:\d+$/, ''), null, `lib:${b.pkg}`);
   for (const u of ix.uses) { cb(u.file, u.fn, `lib:${u.pkg}`); cb(u.file, u.fn, `member:${u.pkg}#${u.member}`); }
+  // A read of a global a ledger row names is a touch of that row's library (#801): a library, not
+  // a member — the global stands for the library's object, whatever member is read off it.
+  for (const g of ix.globalUses || []) cb(g.file, g.fn, `lib:${g.pkg}`);
   for (const st of ix.states) {
     for (const w of st.writes) cb(w.file, w.fn, `writes:${st.file}#${st.name}`);
     for (const f of Object.keys(st.readers || {})) cb(f, null, `reads:${st.file}#${st.name}`);

@@ -90,6 +90,37 @@ const inCorpus = (rel, design) => {
     !rel.split('/').includes('node_modules');
 };
 
+// The properties a file reaches on the global object (#801), read from the SOURCE (a cast such as
+// `(globalThis as unknown as { soundMap?: unknown }).soundMap` is still the global): a property
+// access or a string-keyed element access whose object, once parentheses, `as`, `satisfies`, `!`
+// and `<T>` are unwrapped, is the identifier `globalThis`, `window` or `self`. Reads and writes
+// both count for the graph — a write outside the owner replaces the library's object, which is a
+// touch too. A bare identifier (`soundMap` with no object) is not seen: it is indistinguishable
+// here from a local name, and the owner rule says so wherever it judges globals. ONE predicate:
+// the ownership index (scripts/ownership-index.js) calls this too, so the two cannot drift apart.
+// Returns every access: { name, node, write } (`write` when it is the left side of `=`).
+const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
+function globalAccessesOf(ts, sf) {
+  const out = [];
+  const unwrap = e => {
+    while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) ||
+                 ts.isTypeAssertionExpression(e) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(e)))) e = e.expression;
+    return e;
+  };
+  const onGlobal = e => { const x = unwrap(e); return !!x && ts.isIdentifier(x) && GLOBAL_OBJECTS.has(x.text); };
+  const isWrite = n => { let p = n.parent; while (p && ts.isParenthesizedExpression(p)) { n = p; p = p.parent; }
+    return !!p && ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === ts.SyntaxKind.EqualsToken; };
+  const visit = n => {
+    if (ts.isPropertyAccessExpression(n) && onGlobal(n.expression) && ts.isIdentifier(n.name)) out.push({ name: n.name.text, node: n, write: isWrite(n) });
+    else if (ts.isElementAccessExpression(n) && onGlobal(n.expression) && n.argumentExpression &&
+             (ts.isStringLiteral(n.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(n.argumentExpression)))
+      out.push({ name: n.argumentExpression.text, node: n, write: isWrite(n) });
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
 function tsExtractor(pkgDir) {
   let tsPath;
   try { tsPath = require.resolve('typescript', { paths: [pkgDir] }); }
@@ -137,32 +168,6 @@ function tsExtractor(pkgDir) {
     };
     visit(sf);
     return named;
-  }
-
-  // The properties a file reaches on the global object (#801), read from the SOURCE (a cast such as
-  // `(globalThis as unknown as { soundMap?: unknown }).soundMap` is still the global): a property
-  // access or a string-keyed element access whose object, once parentheses, `as`, `satisfies`, `!`
-  // and `<T>` are unwrapped, is the identifier `globalThis`, `window` or `self`. Reads and writes
-  // both count — a write outside the owner replaces the library's object, which is a touch too. A
-  // bare identifier (`soundMap` with no object) is not seen: it is indistinguishable here from a
-  // local name, and the owner rule says so wherever it judges globals.
-  const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
-  function globalAccesses(sf) {
-    const names = new Set();
-    const unwrap = e => {
-      while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) ||
-                   ts.isTypeAssertionExpression(e) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(e)))) e = e.expression;
-      return e;
-    };
-    const onGlobal = e => { const x = unwrap(e); return !!x && ts.isIdentifier(x) && GLOBAL_OBJECTS.has(x.text); };
-    const visit = n => {
-      if (ts.isPropertyAccessExpression(n) && onGlobal(n.expression) && ts.isIdentifier(n.name)) names.add(n.name.text);
-      else if (ts.isElementAccessExpression(n) && onGlobal(n.expression) && n.argumentExpression &&
-               (ts.isStringLiteral(n.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(n.argumentExpression))) names.add(n.argumentExpression.text);
-      ts.forEachChild(n, visit);
-    };
-    visit(sf);
-    return [...names].sort();
   }
 
   const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
@@ -259,7 +264,7 @@ function tsExtractor(pkgDir) {
     const kind = m => m.use ? 'import' : m.reexport ? 'export' : null;
     return { edges: [...found].map(([target, e]) => [target, kind(e.run), kind(e.type)]),
              externals: [...bare].map(([spec, e]) => [spec, kind(e.run), kind(e.type), e.target]), unresolved, unresolvedTypes,
-             globals: globalAccesses(sf) };
+             globals: [...new Set(globalAccessesOf(ts, sf).map(a => a.name))].sort() };
   }
 
   // The id names what an edge carries: a cache written before edges carried "type-only" holds
@@ -404,4 +409,4 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
   return { graph, stats: { files: files.length, extracted, cacheValid, isNew: !!isNew, extractor: extractor.id } };
 }
 
-module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph };
+module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph, globalAccessesOf, GLOBAL_OBJECTS };
