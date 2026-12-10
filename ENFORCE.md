@@ -1588,14 +1588,22 @@ loosened until it stops firing guards nothing.
   `--leave-one-out` holds out each ruled job and reports recovery k of n against the project's
   ruled floor ("underpowered, k of n" below its minimum job count); `--blend` checks that a task
   blended from two nearest owners is answered with a split. A plan-time reading: nothing is
-  refused on it. Its tuning numbers are settings keys, printed with the settings id. A design
+  refused on it.
+  **The hold (#795, owner's ruling 2026-12-10).** Below the leave-one-out floor nothing downstream
+  is built on PLACE (#723's pre-registration). The three downstream readers, the session-start
+  reading, the write-scope radius and the merge check's area, each run leave-one-out first (43 ms
+  on stave `d0dbd0d4`). Unless it MEETS a ruled floor they read **HELD** instead of a placement: k
+  of n, the floor, and the cure. A floor not ruled, or too few ruled jobs to judge, holds too. HELD
+  is its own outcome, never "could not look" and never "no area": the cure is to rule more jobs
+  (or the floor), not to re-describe the task. `ownership-index.js` is the instrument, not
+  downstream, and keeps placing, so the floor can be re-measured. Its tuning numbers are settings keys, printed with the settings id. A design
   with `"scratch": "<why>"` holds rows that are not rulings, and every printed line says so.
   **At session start** (#718), `hooks/session-area-start.js` runs the same placement for the
   session's declared task — `$ANVI_TASK`, else `<store project>/tasks/<branch>.json` with each
   `/` in the branch written `__` — against the registered package in the session's checkout,
   and injects one block (`scripts/session-area.js`): the top candidate homes with their distance
   under every view and the doors into them, the view disagreements, or NO EXISTING HOME (which
-  names no owner), or COULDN'T TELL with its reason (no task, no ledger, settings refused, NOT
+  names no owner), or HELD below the floor (no candidate offered), or COULDN'T TELL with its reason (no task, no ledger, settings refused, NOT
   MEASURED, views disagree, could not look, timed out, store not served, the reader failed). The
   design, settings and task ids print beside the figures. A reading is cached per package,
   design, settings and task; a hit on code that moved since says "STALE: N files changed" and
@@ -1811,7 +1819,9 @@ loosened until it stops firing guards nothing.
   or the owner widens the area: a comment on the pull request by an OWNER with a line
   `anvi-area-widen: <file>, <file>`. Every judgement prints the area's size and the widening count.
   NO AREA (no issue named, no record, a record from another design, a placement with no ruled job)
-  refuses and says NO AREA, never "inside"; could not look (gh, an unreadable record, a file list
+  refuses and says NO AREA, never "inside"; a HELD record (`derive-area.js` exit 4: the proposer is
+  below its floor, so no area was derived) allows and says NOT MEASURED with the hold's reason,
+  because refusing on it would build a merge decision on the held proposer; could not look (gh, an unreadable record, a file list
   GitHub cut short, out of time) allows and says NOT MEASURED. A file the pull request adds is in no
   job until the area is derived again, so it needs a widening. Under the owner's own GitHub account an
   agent's comment is also OWNER: the widening is visible and counted, not authenticated. An entry
@@ -2113,7 +2123,8 @@ grows a second home (#716; design document `architecture-ownership-2026-11-02.md
   existing home", or a home with no ruled job near the task: refused outside the files already
   in the radius, because writing before the ruling is how a second home is made and the placer
   never picks the nearest home for the agent. No placed task in a registered package ("NO
-  RADIUS"), PLACE could not look, an unreadable record or design, a design or jobs table changed
+  RADIUS"), PLACE could not look, PLACE HELD below its floor (`--place` exits 4; said as HELD),
+  an unreadable record or design, a design or jobs table changed
   since placement, a file outside the ledger's corpus or in another package, or a crash: allowed
   and said once per session. The guard never blocks on its own ignorance; "no radius" is not
   ignorance and is never printed as "inside".

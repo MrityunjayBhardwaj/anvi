@@ -98,6 +98,15 @@ const judge = (v, read = () => rec()) => A.judgeArea({ view: v, prefix: 'package
      'a file list GitHub cut short: NOT MEASURED and allowed, never judged on part of it');
   const broken = judge(view(['packages/app/src/low/a.ts']), () => ({ why: '/areas/12.json is not JSON: Unexpected token' }));
   ok(broken.outcome === 'not-measured' && !A.areaText('app', 7, broken).refuse, 'an unreadable record: NOT MEASURED, allowed');
+  // A HELD record (#795): derive-area wrote no area because the proposer is below its floor. Not
+  // judged and allowed, said as HELD — never "no area", which refuses and tells you to derive again.
+  const heldWhy = 'the proposer is held — leave-one-out recovers 2 of 10 = 0.200 — BELOW the floor 0.8';
+  const heldR = judge(view(['packages/app/src/low/zzz.ts']), () => rec({ outcome: 'held', area: null, why: heldWhy }));
+  const heldT = A.areaText('app', 7, heldR);
+  ok(heldR.outcome === 'not-measured' && !heldT.refuse && /the area of issue #12 is HELD — the proposer is held — leave-one-out recovers 2 of 10/.test(heldT.text) && !/Derive the area/.test(heldT.text),
+     `a HELD area record: not judged and allowed, said as HELD (${heldT.text.slice(0, 110)}…)`);
+  const heldStale = judge(view(['packages/app/src/low/zzz.ts']), () => rec({ outcome: 'held', area: null, why: heldWhy, designId: '000000000000' }));
+  ok(heldStale.outcome === 'no-area' && A.areaText('app', 7, heldStale).refuse, 'must-not: a HELD record under ANOTHER design is stale like any other — derive again under the design in force');
   const elsewhere = judge(view(['README.md'], { body: 'docs' }));
   ok(elsewhere.outcome === 'not-in-package' && !A.areaText('app', 7, elsewhere).refuse, 'a pull request changing nothing in the package is not held to its area');
 }

@@ -321,6 +321,29 @@ function judge(k, n, { minRate, minJobs }) {
   return { verdict: ok ? 'meets the floor' : 'below the floor', line: `${k} of ${n} = ${(k / n).toFixed(3)} — ${ok ? 'meets' : 'BELOW'} the floor ${minRate}` };
 }
 
+// THE HOLD (#795, owner's ruling 2026-12-10). #723 pre-registered that below the leave-one-out
+// floor nothing downstream is built on the proposer. So every DOWNSTREAM reader of PLACE (the
+// write-scope radius, the session-start reading, the merge check's area) asks gateOf first and,
+// unless the floor is MET, reads `held(gate)` instead of a placement. Only "meets the floor" opens
+// it: a floor not ruled, or too few ruled jobs to judge, holds too (fail closed). HELD is its own
+// outcome, never "not placed": the proposer looked and is not trusted, which is a different act
+// for the owner (rule more jobs) than "could not look" (re-describe the task). The instrument
+// itself (ownership-index.js) is not downstream and keeps placing, so the floor can be re-measured.
+function floorOf(settings) {
+  return { minRate: PS.need(settings, 'placement.leaveOneOut.minRate').value, minJobs: PS.need(settings, 'placement.leaveOneOut.minJobs').value };
+}
+function gateOf(sig, design, opts, settings) {
+  const lo = leaveOneOut(sig, design, opts);
+  const j = judge(lo.k, lo.n, floorOf(settings));
+  return { open: j.verdict === 'meets the floor', k: lo.k, n: lo.n, verdict: j.verdict, line: j.line };
+}
+function held(gate) {
+  const cure = gate.verdict === 'not judged' ? 'the owner rules placement.leaveOneOut.minRate and minJobs'
+    : gate.verdict === 'underpowered' ? 'the owner rules more jobs, then re-measure' : 'the owner rules more jobs (or a row a job needs), then re-measure';
+  return { outcome: 'held', gate, views: [],
+    why: `the proposer is held — leave-one-out recovers ${gate.line}; nothing downstream reads PLACE until it meets a ruled floor (#795): ${cure}` };
+}
+
 const meanDistance = (a, b) => {
   const ds = VIEWS.map(v => a.vec[v] && b.vec[v] ? cosineDistance(a.vec[v], b.vec[v]) : null).filter(d => d !== null);
   return ds.length ? ds.reduce((x, y) => x + y, 0) / ds.length : null;
@@ -369,6 +392,7 @@ function describe(p) {
   if (p.outcome === 'split') return `SPLIT along ownership — ${p.split.map(s => `${s.owner}${s.source === 'seed' ? ' (seed)' : ''}: door ${s.doors.length ? s.doors.join(', ') + ` (from ${s.doorFrom})` : 'NONE RULED — the owner must expose one'}`).join(' · ')}`;
   if (p.outcome === 'no existing home') return `NO EXISTING HOME — ${p.why}`;
   if (p.outcome === "couldn't tell") return `COULDN'T TELL — ${p.why}`;
+  if (p.outcome === 'held') return `HELD — ${p.why}`;
   return `NOT PLACED — ${p.why}`;
 }
 function viewLines(p, indent = '    ') {
@@ -385,4 +409,4 @@ function viewLines(p, indent = '    ') {
   return out;
 }
 
-module.exports = { placeOpts, ownersOf, taskVector, viewReading, place, whereFilesSit, whereLines, leaveOneOut, judge, blend, describe, viewLines, meanDistance, spreadOf, spreadFactors, SEED_KINDS };
+module.exports = { floorOf, gateOf, held, placeOpts, ownersOf, taskVector, viewReading, place, whereFilesSit, whereLines, leaveOneOut, judge, blend, describe, viewLines, meanDistance, spreadOf, spreadFactors, SEED_KINDS };

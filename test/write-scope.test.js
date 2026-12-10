@@ -238,7 +238,7 @@ console.log('\nMUTANTS — the radius predicate forced each way must turn these 
   ok(fire('home-1', 'src/engine/audio.ts', { hook: never }).denied, 'never-inside: the inside write IS refused — the inside case above would go red');
 }
 
-const GATED = 10;
+const GATED = 13;
 console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM names a directory TypeScript 5 resolves from:');
 {
   const from = process.env.STRUCTURE_TS_FROM;
@@ -259,7 +259,12 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
       jobs: { load: job('engine', ['snd'], ['src/engine/audio.ts#loadSound']), decode: job('engine', ['codec']), scope: job('viz', ['p5']) } };
     const td = path.join(DIR, 'ts-design.json');
     fs.writeFileSync(td, JSON.stringify(TD));
-    const base = ['--design', td, '--package', Q, '--typescript', tsDir];
+    // The proposer is held below a ruled leave-one-out floor (#795). These cases test the radius, so
+    // the fixture's settings rule a floor of 0 (any recovery meets it); the hold has its own cases below.
+    const floorFile = (rate, name) => { const f = path.join(DIR, name); fs.writeFileSync(f, JSON.stringify({ settings: {
+      'placement.leaveOneOut.minRate': { value: rate, ruled: '2026-12-10', why: 'fixture' }, 'placement.leaveOneOut.minJobs': { value: 1, ruled: '2026-12-10', why: 'fixture' } } })); return f; };
+    const open = floorFile(0, 'settings-floor-0.json');
+    const base = ['--design', td, '--package', Q, '--typescript', tsDir, '--settings', open];
     const r1 = runScript(['--place', ...base, '--task-resources', 'snd', '--changes-door', 'src/engine/audio.ts#loadSound', '--session', 'ts-1']);
     ok(r1.code === 0 && /outcome: HOME engine — nearest job load/.test(r1.out), `--place: HOME engine, job load (exit ${r1.code}; ${(r1.out.match(/outcome: .*/) || ['none'])[0]})`);
     ok(/job load \(home engine\), doors src\/engine\/audio\.ts#loadSound: src\/engine\/audio\.ts\n/.test(r1.out) && /callers of changed door src\/engine\/audio\.ts#loadSound: src\/viz\/player\.ts/.test(r1.out),
@@ -282,13 +287,26 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
       jobs: { ...TD.jobs, load: job('engine', ['snd'], ['engine#load-door']) } };
     const rd = path.join(DIR, 'ts-design-rowdoor.json');
     fs.writeFileSync(rd, JSON.stringify(RD));
-    const rbase = ['--design', rd, '--package', Q, '--typescript', tsDir];
+    const rbase = ['--design', rd, '--package', Q, '--typescript', tsDir, '--settings', open];
     const byId = runScript(['--place', ...rbase, '--task-resources', 'snd', '--changes-door', 'engine#load-door', '--session', 'ts-4']);
     ok(byId.code === 0 && /callers of changed door engine#load-door: src\/viz\/player\.ts/.test(byId.out) && !/COULD NOT LOOK/.test(byId.out),
       `--changes-door by the row id adds the callers of the export its symbols name (${(byId.out.match(/callers of changed door.*|--changes-door.*/) || ['none'])[0]})`);
     const bySym = runScript(['--place', ...rbase, '--task-resources', 'snd', '--changes-door', 'src/engine/audio.ts#loadSound', '--session', 'ts-5']);
     ok(bySym.code === 0 && /callers of changed door src\/engine\/audio\.ts#loadSound: src\/viz\/player\.ts/.test(bySym.out),
       `--changes-door by one of the row's symbols is a door of the job too (${(bySym.out.match(/callers of changed door.*|--changes-door.*/) || ['none'])[0]})`);
+    // HELD (#795): below a ruled floor, and with no floor ruled, no radius is drawn — exit 4, its own
+    // outcome, and the hook says HELD and refuses nothing (the write that was refused above).
+    const noFloor = ['--design', td, '--package', Q, '--typescript', tsDir];
+    const h1 = runScript(['--place', ...noFloor, '--task-resources', 'snd', '--session', 'ts-held']);
+    ok(h1.code === 4 && /outcome: HELD — the proposer is held — leave-one-out recovers 0 of 3 — NOT JUDGED: the floor is not ruled.*the owner rules placement\.leaveOneOut\.minRate/.test(h1.out) && /radius: HELD/.test(h1.out) && !/NOT MEASURED — PLACE could not look/.test(h1.out),
+      `no floor ruled: HELD, exit 4, never "could not look" (${(h1.out.match(/outcome: .*/) || ['none'])[0].slice(0, 120)})`);
+    const heldFire = spawnSync(process.execPath, [HOOK], { encoding: 'utf8', timeout: 20000, env: { ...process.env, HOME },
+      input: JSON.stringify({ session_id: 'ts-held', tool_name: 'Edit', cwd: Q, tool_input: { file_path: path.join(Q, 'src/viz/scope.ts'), old_string: 'a', new_string: 'b' } }) });
+    ok(heldFire.status === 0 && /write scope: HELD — no radius was drawn/.test((heldFire.stdout || '') + (heldFire.stderr || '')),
+      `the hook says HELD and refuses nothing, where a placed task refused this write (exit ${heldFire.status})`);
+    const h2 = runScript(['--place', ...noFloor, '--settings', floorFile(0.8, 'settings-floor-08.json'), '--task-resources', 'snd', '--session', 'ts-held2']);
+    ok(h2.code === 4 && /recovers 0 of 3 = 0\.000 — BELOW the floor 0\.8.*the owner rules more jobs/.test(h2.out),
+      `a ruled floor not met: HELD with k of n and the floor (${(h2.out.match(/outcome: .*/) || ['none'])[0].slice(0, 120)})`);
     const ran = pass + fail - before;
     ok(ran + 1 === GATED, `the skip count matches the cases this block runs (${ran + 1} of ${GATED})`);
   }

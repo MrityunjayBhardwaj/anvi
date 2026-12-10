@@ -180,6 +180,23 @@ console.log('\nLEAVE-ONE-OUT — runs everywhere:');
   ok(PL.judge(3, 3, { minRate: null, minJobs: null }).verdict === 'not judged', 'an unruled floor: k of n printed, NOT JUDGED');
   ok(PL.judge(5, 5, floor).verdict === 'meets the floor' && PL.judge(4, 5, floor).verdict === 'meets the floor' && PL.judge(3, 5, floor).verdict === 'below the floor',
      'the floor boundary: 4 of 5 = 0.8 meets it, 3 of 5 does not');
+
+  // THE HOLD (#795): downstream readers ask gateOf; only "meets the floor" opens it.
+  const sFile = (rate, jobs) => { const f = path.join(DIR, `floor-${rate}-${jobs}.json`); fs.writeFileSync(f, JSON.stringify({ settings: {
+    ...(rate === null ? {} : { 'placement.leaveOneOut.minRate': { value: rate, ruled: '2026-12-10', why: 'fixture' } }),
+    ...(jobs === null ? {} : { 'placement.leaveOneOut.minJobs': { value: jobs, ruled: '2026-12-10', why: 'fixture' } }) } })); return PS.load({ file: f }); };
+  const gOpen = PL.gateOf(sig, { resources: rows, jobs: jobsAll }, OPTS, sFile(0.8, 5));
+  ok(gOpen.open && gOpen.k === 6 && gOpen.n === 6, `the gate opens when the floor is met (${gOpen.line})`);
+  const gBelow = PL.gateOf(sig, { resources: rows, jobs: wrong }, OPTS, sFile(0.8, 5));
+  const hb = PL.held(gBelow);
+  ok(!gBelow.open && hb.outcome === 'held' && /^HELD — the proposer is held — leave-one-out recovers 4 of 6 = 0\.667 — BELOW the floor 0\.8; .*the owner rules more jobs/.test(PL.describe(hb)),
+     `below the floor: HELD, with k of n and the floor (${PL.describe(hb).slice(0, 90)}…)`);
+  const gUnder = PL.gateOf(sig, { resources: rows, jobs: three }, OPTS, sFile(0.8, 5));
+  ok(!gUnder.open && gUnder.verdict === 'underpowered', `too few ruled jobs to judge: held, fail closed (${gUnder.line})`);
+  const gNone = PL.gateOf(sig, { resources: rows, jobs: jobsAll }, OPTS, sFile(null, null));
+  ok(!gNone.open && gNone.verdict === 'not judged' && /the owner rules placement\.leaveOneOut\.minRate/.test(PL.held(gNone).why),
+     `no floor ruled: held even at 6 of 6, and the remedy is to rule the floor (${gNone.line})`);
+  ok(PL.describe(hb) !== PL.describe({ outcome: 'not placed', why: hb.why }) && !/NOT PLACED|could not look/.test(PL.describe(hb)), 'HELD is its own outcome, never NOT PLACED or "could not look"');
   // With seeds: the sole job's home falls back to its ledger rows.
   const seededRows = { ...rows, b1: lib('B') };
   const ls = PL.leaveOneOut(sig, { resources: seededRows, jobs: three }, OPTS);

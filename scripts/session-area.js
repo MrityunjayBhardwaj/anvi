@@ -11,6 +11,8 @@
 //   SPLIT              the owners along ownership, the door into each (or NONE RULED)
 //   NO EXISTING HOME   far from every owner: a new owner. It NAMES NO OWNER: the nearest is never
 //                      offered as a home, not even as a candidate (design §5.4a)
+//   HELD               the proposer recovers below its ruled leave-one-out floor (#795): no candidate is
+//                      offered, with k of n and the floor; nothing is read from PLACE until it is met
 //   COULDN'T TELL      with the reason: the views disagree (the disagreement recorded), three or
 //                      more owners, could not look, no ledger, settings refused, no TypeScript
 // HOME, SPLIT and a disagreement carry the TOP CANDIDATE HOMES WITH THEIR DISTANCES, under every
@@ -118,7 +120,9 @@ function compute({ pkgDir, design, task, settings, tsFrom }) {
   if (!ow.owners.length) return { ...meta, ...couldNot('no ledger', `0 owners with a prototype: ${ruled} ruled jobs built none, and no component's files touch its ${owned} owned rows`) };
 
   const tv = PL.taskVector(sig, design, task, { weights });
-  return readingOf(PL.place(tv.vec, ow.owners, opts), ow.owners, opts, tv.notes, meta);
+  // Held below the leave-one-out floor (#795): the reading names no candidate from PLACE until it is met.
+  const gate = PL.gateOf(sig, design, opts, settings);
+  return readingOf(gate.open ? PL.place(tv.vec, ow.owners, opts) : PL.held(gate), ow.owners, opts, tv.notes, meta);
 }
 
 // The reading from PLACE's answer: the outcome, the top candidates under the lead view with their
@@ -141,6 +145,7 @@ function readingOf(p, owners, opts, notes = [], meta = {}) {
     split: p.split ? p.split.map(s => ({ owner: s.owner, source: s.source, doors: s.doors, doorFrom: s.doorFrom })) : null,
     candidates, more: Math.max(0, ranked.length - TOP), views, disagreement: (p.disagreement || []).map(x => ({ view: x.view, verdict: x.verdict, owners: x.owners, d: x.d, lead: x.lead })),
     spreadWeighted: !!p.spreadWeighted, notes, nearestD: lead && lead.ds && lead.ds.length ? raw(lead.ds[0]) : null };
+  if (p.outcome === 'held') return { ...out, outcome: 'held', candidates: [], more: 0, detail: p.why, gate: p.gate };
   if (p.outcome === 'not placed') return { ...out, outcome: "couldn't tell", reason: 'could not look', detail: p.why };
   if (p.outcome === "couldn't tell") return { ...out, reason: /disagree/.test(p.why) ? 'views disagree' : 'three or more owners', detail: p.why };
   return out;
@@ -168,6 +173,10 @@ function render(r, ctx = {}) {
     // Names no owner: the nearest is never offered as a home.
     L.push(`  outcome: NO EXISTING HOME — far from every owner under ${r.views.filter(v => v.featured).map(v => v.view).join(', ')} (nearest distance ${f3(r.nearestD)}, far at ${r.opts.far} and above).`);
     L.push('  This task needs a new owner, ruled by the project owner. No existing owner is its home; do not put it in the nearest one.');
+  } else if (r.outcome === 'held') {
+    // Names no owner: a proposer below its floor is not offered as a guide (#795).
+    L.push(`  outcome: HELD — ${r.detail}.`);
+    L.push('  No candidate home is offered. Read the ledger\'s ruled jobs and doors for this task yourself.');
   } else {
     L.push(`  outcome: COULDN'T TELL (${r.reason}) — ${r.detail}`);
   }
