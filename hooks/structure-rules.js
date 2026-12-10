@@ -179,8 +179,9 @@ function designId(design) {
                   owner: r.owner === undefined ? null : r.owner };
     // What a row covers and where inside its owner it may be touched (#695, #696), each only when
     // present so every row written before them keeps its id: the package names it stands for, the
-    // paths inside the owner, the symbols of a door, the fields of a tree.
-    for (const k of ['packages', 'within', 'symbols', 'fields'])
+    // paths inside the owner, the symbols of a door, the fields of a tree, and the globals a
+    // library is published under (#801: a read of one outside the owner is a touch).
+    for (const k of ['packages', 'within', 'symbols', 'fields', 'globals'])
       if (r[k] !== undefined) row[k] = sortedSet(k === 'within' ? (Array.isArray(r[k]) ? r[k].map(stripSlash) : r[k]) : r[k]);
     return row;
   });
@@ -284,6 +285,13 @@ function ledgerProblem(d, names) {
     const reach = reachProblem(id, r, d);
     if (reach) return reach;
   }
+  // A global names one library (#801): two rows claiming it would make a read of it a touch of
+  // whichever row the reader met first.
+  const globalRow = new Map();
+  for (const [id, r] of Object.entries(d.resources)) for (const g of (Array.isArray(r.globals) ? r.globals : [])) {
+    if (globalRow.has(g)) return `the global "${g}" is named by both "${globalRow.get(g)}" and "${id}" — a read of it can be a touch of one library only`;
+    globalRow.set(g, id);
+  }
   const jobs = jobsProblem(d, names);
   if (jobs) return jobs;
   for (const [name, c] of Object.entries(d.components)) {
@@ -334,6 +342,14 @@ function reachProblem(id, r, d) {
   if (r.fields !== undefined) {
     if (r.kind === 'library' || r.kind === 'framework') return `resource "${id}" names "fields" but is a ${r.kind} — fields belong to a tree or a state, read by name`;
     if (!strings(r.fields) || !r.fields.every(f => /^[A-Za-z_$][\w$]*$/.test(f))) return `resource "${id}": "fields" must be a list of property names`;
+  }
+  // `globals` (#801): names under which the owner publishes the library's objects on the global
+  // object (`globalThis.soundMap = …`). Reading one of them outside the owner is a touch of the
+  // library (ruled 2026-12-04, #741), so only an owned library may carry them.
+  if (r.globals !== undefined) {
+    if (r.kind !== 'library') return `resource "${id}" names "globals" but is a ${r.kind} — only a library's objects are published on the global object and read as a touch of it`;
+    if (!r.owner) return `resource "${id}" names "globals" but has no owner — a read through a global is a touch only of an owned library`;
+    if (!strings(r.globals) || !r.globals.every(g => /^[A-Za-z_$][\w$]*$/.test(g))) return `resource "${id}": "globals" must be a list of property names on the global object (as "soundMap")`;
   }
   if (r.ruled !== undefined && !isRuled(r)) return `resource "${id}" has ruled ${JSON.stringify(r.ruled)} — a ruling is a date, YYYY-MM-DD`;
   return null;
@@ -872,9 +888,44 @@ function owners(graph, design) {
         `${hit.id !== p ? ` (row ${hit.id})` : ''} (${r.verifiedBy ? `verified by ${r.verifiedBy}` : 'UNVERIFIED: no instrument named'})` +
         (isRuled(r) ? '' : ' — PROPOSED, not ruled') });
   }
+  // A read through a global (#801, ruled 2026-12-04 on #741): a module outside the owner that
+  // reaches a global the row names touches the library as surely as an import does. Keyed
+  // `module -> row id`, the import's own key form, so a module that does both is one finding.
+  // Judged under the same gate as the import (an owned library the static guard holds). When the
+  // graph could not read global accesses (one built from the analyser's output), every named global
+  // is listed in `globalsUnread`: never "nobody reads it". A bare identifier (`soundMap` without
+  // `globalThis.`) is not seen by any graph, and `globalsBare` says so on every run that has globals.
+  const published = new Map();
+  for (const [id, r] of Object.entries(res))
+    if (isObject(r) && r.kind === 'library' && r.owner && Array.isArray(r.globals)) for (const g of r.globals) published.set(g, { id, row: r });
+  const globalsUnread = [];
+  let globalReads = 0;
+  if (published.size && !(graph.globalAccess instanceof Map)) globalsUnread.push(...[...published.keys()].sort());
+  else if (published.size) {
+    const of = componentOf(design, graph.root);
+    const keys = new Set(found.map(f => f.key));
+    for (const [m, names] of graph.globalAccess) for (const g of [...names].sort()) {
+      const hit = published.get(g);
+      if (!hit) continue;
+      const r = hit.row, c = of(m);
+      if (c === undefined) { unmapped.add(m); continue; }
+      if (gatekeeperOf(r).by !== 'static-guard') { elsewhere.add(hit.id); continue; }
+      examined++; globalReads++;
+      if (touchAllowed(r, c, rel(m))) continue;
+      const key = edgeKey(m, hit.id);
+      if (keys.has(key)) continue;
+      keys.add(key);
+      const inside = c === r.owner && Array.isArray(r.within);
+      found.push({ key, pair: edgeKey(c, r.owner), owner: r.owner, package: hit.id, row: hit.id, ruled: isRuled(r), via: `global ${g}`,
+        detail: `${inside ? `${c} reads ${hit.id} through the global "${g}" outside ${r.within.map(stripSlash).join(', ')}` : `${c} reads ${hit.id} through the global "${g}"`}` +
+          `, which ${whereOwned(r)} owns (${r.verifiedBy ? `verified by ${r.verifiedBy}` : 'UNVERIFIED: no instrument named'})` +
+          (isRuled(r) ? '' : ' — PROPOSED, not ruled') });
+    }
+  }
   const unverified = Object.keys(res).filter(id => isObject(res[id]) && gatekeeperOf(res[id]).unverified).sort();
   return {
     found, examined, framework, typesOnly, untold, unjudged: untold.map(u => u.key),
+    globals: [...published.keys()].sort(), globalReads, globalsUnread,
     couldntTell: [...couldntTell].sort().map(pkg => ({ package: pkg, touchers: Object.fromEntries([...byPackage.get(pkg).comps].sort()) })),
     proposedRows: Object.keys(res).filter(id => isObject(res[id]) && res[id].kind === 'library' && res[id].owner && !isRuled(res[id])).sort(),
     unlisted: [...unlisted].sort(), elsewhere: [...elsewhere].sort(), unmapped: [...unmapped].sort(), unverified,
