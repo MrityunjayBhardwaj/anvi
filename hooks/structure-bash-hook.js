@@ -233,7 +233,11 @@ function ownCheck(co, rels, deps) {
 // every kind: the check's own files are compared whatever else could be read.
 function judgeCheckout(co, deps) {
   const checkEdits = checkFileEdits(co, deps);
-  const j = judgeStructure(co, deps);
+  // The check's files are recorded as seen above, so a crash judging the rest must not take the
+  // change with it: it is caught here, and the change is still said.
+  let j;
+  try { j = judgeStructure(co, deps); }
+  catch (e) { j = { kind: 'failed', pkgName: path.basename(co.dir), error: e }; }
   return { ...j, checkEdits };
 }
 
@@ -375,7 +379,8 @@ function evaluate(payload, deps) {
       if (told.length) notices.push([null, ownFoundText(co, j, told)]);
     }
     if (own && own.unmeasured && own.unmeasured.length) {
-      const reasons = [...new Set(own.unmeasured.map(u => u.why))];
+      // Keyed on the kind of reason, not its figures: a timeout's millisecond count varies by run.
+      const reasons = [...new Set(own.unmeasured.map(u => u.why.replace(/\d+/g, 'N')))];
       const n = own.unmeasured.filter(u => u.rel).length;
       notices.push([`bash-ownunmeasured-${sha(co.dir + reasons.join('|'))}`, `structure guard: NOT MEASURED after a shell command — ` +
         `${j.pkgName}'s own check is set to refuse and did not judge ` + (n ? `${n} changed file${n === 1 ? '' : 's'}` : 'the changed files') + ':\n' +

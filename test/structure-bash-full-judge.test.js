@@ -135,6 +135,16 @@ const bump = () => new Promise(r => setTimeout(r, 15));
     const nofiles = run(path.join(DIR, 'state-nofiles'), 'ls', { entry: { check: { ...CHECK, files: [] } } });
     ok(/NOT MEASURED after a shell command/.test(said(nofiles)) && /"root" and "files"/.test(said(nofiles)),
       'a refusing check that names no files: NOT MEASURED, said');
+    // A crash judging the graph must not take a check-file change with it: the record says it was seen.
+    put('check/rule.js', '// changed while the extractor throws\n');
+    const BAD_X = path.join(DIR, 'throwing-extractor.js');
+    fs.writeFileSync(BAD_X, "module.exports = { create: () => ({ id: 'x@1', configFiles: [], edges() { throw new Error('fixture extractor exploded'); } }) };\n");
+    await bump();
+    put('src/top/t.ts', 'export const up = 9;\n');
+    const crashed = run(ST, 'sed', { session: 's1e', entry: { extractor: BAD_X } });
+    ok(said(crashed).includes('· pkg/check/rule.js') && /FAILED to judge/.test(said(crashed)),
+      'a crash judging the graph is said, and the check-file change seen in the same pass is still said');
+    put('src/top/t.ts', 'export const up = 1;\n');
     put('check/exceptions.json', JSON.stringify(['allowed-one']));
     put('check/rule.js', '// the project\'s rule\n');
     run(ST, 'git checkout pkg/check', { session: 's-restore' });
@@ -187,6 +197,12 @@ const bump = () => new Promise(r => setTimeout(r, 15));
     const slow = run(ST, 'sed', { session: 's6', deadline: Date.now() + 1500 });
     ok(/did not judge 1 changed file/.test(said(slow)) && /took longer than 1500 ms|took longer than 1[0-9]{3} ms/.test(said(slow)) && Date.now() - t0 < 3500,
       `a check slower than the budget is stopped inside it (${Date.now() - t0} ms) and said`);
+    await bump();
+    put('src/mid/m.ts', "import { a } from '../low/a';\n// SLOW\nexport const m = a; // again\n");
+    const slow2 = run(ST, 'sed', { session: 's6', deadline: Date.now() + 1200 });
+    const kindOf = o => o.notices.map(([k]) => k).filter(k => k && k.startsWith('bash-ownunmeasured-'));
+    ok(kindOf(slow).length === 1 && kindOf(slow).join() === kindOf(slow2).join(),
+      'two timeouts with different figures share one notice kind, so the session is told once');
     put('src/mid/m.ts', "import { a } from '../low/a';\nexport const m = a;\n");
     run(ST, 'restore', { session: 's-restore' });
 
