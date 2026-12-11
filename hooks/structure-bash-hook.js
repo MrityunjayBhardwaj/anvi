@@ -34,7 +34,7 @@
 // the check is handed the file as it is now: what is said is what the file CARRIES, not only what the
 // command added. A file the budget does not reach is NOT MEASURED, by name. A change to one of the
 // check's own files is said as a change to the check itself, unless the user's go for that file was
-// given after the pass last looked (the go an Edit of it needs). What "changed" means for those files
+// given after the pass last looked (the go an Edit of it needs), or the file is back to its committed content. What "changed" means for those files
 // is their content against the last pass's record — against the last commit when there is none yet.
 //
 // THE SYMBOL RULES (door, reads; ruled on #771). Measured over the changed files only, with what the
