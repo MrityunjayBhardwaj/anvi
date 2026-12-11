@@ -657,6 +657,35 @@ function checkVersion(adapter) {
   try { return crypto.createHash('sha1').update(fs.readFileSync(adapter)).digest('hex').slice(0, 12); } catch { return null; }
 }
 
+// Run the project's check on one version of one file, within `budgetMs` (#600; the after-shell pass,
+// #771). Returns { out, adapter } with the adapter's answer, or { why, adapter? } when it could not
+// look — every way it cannot is a sentence, never an empty answer. One function, so the edit hook
+// and the after-shell pass cannot read the same adapter two ways.
+function runCheck(check, root, rel, before, after, budgetMs, spawn) {
+  const timeout = Math.min(CHECK_TIMEOUT_MS, Math.floor(budgetMs));
+  if (!(timeout >= CHECK_MIN_MS)) return { why: `no time left in the hook's budget — ${Math.max(0, Math.floor(budgetMs))} ms remained, the check needs ${CHECK_MIN_MS}` };
+  const adapter = checkVersion(check.adapter) || undefined;
+  const r = spawn(process.execPath, [check.adapter], { input: JSON.stringify({ root, rel, before, after }),
+    encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
+  if (r.error) return { adapter, why: r.error.code === 'ETIMEDOUT' ? `the check took longer than ${timeout} ms` : `the check could not run: ${r.error.message}` };
+  if (r.status !== 0) {
+    // Node ends an uncaught error with its own version line, so the last line says nothing: the
+    // line naming the error does. And it BEGINS with the error's name — Node prints the source line
+    // that threw first, and `throw new Error(...)` there would be quoted in place of the message.
+    const lines = String(r.stderr || '').split('\n').map(l => l.trim()).filter(Boolean);
+    const said = lines.find(l => /^(?:Uncaught )?[\w.]*Error\b/.test(l)) || lines.find(l => /\b\w*Error\b/.test(l)) ||
+      lines.find(l => !/^Node\.js v/.test(l)) || 'no message';
+    return { adapter, why: `the check exited ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said.slice(0, 300)}` };
+  }
+  let out;
+  try { out = JSON.parse(r.stdout); } catch { return { adapter, why: 'the check printed no JSON' }; }
+  const reaches = x => Array.isArray(x) && x.every(e => e && typeof e.reach === 'string' && typeof e.rule === 'string');
+  const sentences = x => x === undefined || (x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(v => typeof v === 'string'));
+  if (!out || typeof out.examined !== 'number' || !reaches(out.before) || !reaches(out.after) || !Array.isArray(out.allowed) || !sentences(out.remedies))
+    return { adapter, why: 'the check\'s answer has the wrong shape — its interface may have moved' };
+  return { out, adapter };
+}
+
 function judgeWithCheck(owner, abs, tool, input, row, plainUnmeasured, { readFile, spawn, nodeMajor, budgetMs = CHECK_TIMEOUT_MS, stateDir = STATE_DIR, now = Date.now() }) {
   const check = owner.entry.check;
   const pkgName = path.basename(owner.dir);
@@ -693,29 +722,11 @@ function judgeWithCheck(owner, abs, tool, input, row, plainUnmeasured, { readFil
   let before = null;
   try { before = readFile(abs); } catch { /* a new file: nothing before */ }
 
-  const timeout = Math.min(CHECK_TIMEOUT_MS, Math.floor(budgetMs));
-  if (!(timeout >= CHECK_MIN_MS)) return unmeasured(`no time left in the hook's budget — ${Math.max(0, Math.floor(budgetMs))} ms remained, the check needs ${CHECK_MIN_MS}`);
   // From here the adapter runs, so every row below — judged, outside, or could not look — names it.
-  const version = checkVersion(check.adapter);
-  if (version) row.adapter = version;
-  const r = spawn(process.execPath, [check.adapter], { input: JSON.stringify({ root, rel: row.rel, before, after }),
-    encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 });
-  if (r.error) return unmeasured(r.error.code === 'ETIMEDOUT' ? `the check took longer than ${timeout} ms` : `the check could not run: ${r.error.message}`);
-  if (r.status !== 0) {
-    // Node ends an uncaught error with its own version line, so the last line says nothing: the
-    // line naming the error does. And it BEGINS with the error's name — Node prints the source line
-    // that threw first, and `throw new Error(...)` there would be quoted in place of the message.
-    const lines = String(r.stderr || '').split('\n').map(l => l.trim()).filter(Boolean);
-    const said = lines.find(l => /^(?:Uncaught )?[\w.]*Error\b/.test(l)) || lines.find(l => /\b\w*Error\b/.test(l)) ||
-      lines.find(l => !/^Node\.js v/.test(l)) || 'no message';
-    return unmeasured(`the check exited ${r.status}${r.signal ? ` (${r.signal})` : ''}: ${said.slice(0, 300)}`);
-  }
-  let out;
-  try { out = JSON.parse(r.stdout); } catch { return unmeasured('the check printed no JSON'); }
-  const reaches = x => Array.isArray(x) && x.every(e => e && typeof e.reach === 'string' && typeof e.rule === 'string');
-  const sentences = x => x === undefined || (x && typeof x === 'object' && !Array.isArray(x) && Object.values(x).every(v => typeof v === 'string'));
-  if (!out || typeof out.examined !== 'number' || !reaches(out.before) || !reaches(out.after) || !Array.isArray(out.allowed) || !sentences(out.remedies))
-    return unmeasured('the check\'s answer has the wrong shape — its interface may have moved');
+  const ran = runCheck(check, root, row.rel, before, after, budgetMs, spawn);
+  if (ran.adapter) row.adapter = ran.adapter;
+  if (ran.why) return unmeasured(ran.why);
+  const out = ran.out;
   // Outside the check's population (a test, a file inside the area it guards): not a chance.
   if (out.examined === 0) return { ...row, outcome: 'outside' };
   const had = new Set(out.before.map(e => e.reach));
@@ -841,7 +852,7 @@ function noticesOnce(sessionId, notices, stateDir, event = 'PreToolUse') {
 }
 
 module.exports = { stored, gitRootOf, cacheFor, baselineCommand, claimOnce, realNear, checkoutOf, checkoutMatch, packageFor, proposedContent, refusalText, evaluate, unmappedKind, hotNoticeKind, hotNoticeText, hotAdviceText, recordHotFires, JUDGED_TOOLS, UNJUDGED_TOOLS, noticeOnce, noticesOnce, pruneNotices, recordFailure,
-  shadowCheck, shadowLogPath, recordShadow, checkVersion, goPath, liveGo, recordGo, CHECK_MODES, GO_TTL_MS, REGISTRY, STATE_DIR,
+  shadowCheck, shadowLogPath, recordShadow, checkVersion, runCheck, checkFileRefusal, reachRefusal, goPath, liveGo, recordGo, CHECK_MODES, GO_TTL_MS, REGISTRY, STATE_DIR,
   registryInForce: LOCK.registryInForce, LOCKED: LOCK.LOCKED, NOTICE_TTL_MS, LOG_MAX_BYTES, CHECK_TIMEOUT_MS, HOOK_BUDGET_MS, EXIT_MARGIN_MS, CHECK_MIN_MS };
 
 if (require.main === module) {
