@@ -22,7 +22,7 @@
 // Usage:
 //   node scripts/structure-guard.js --design <design.json> (--graph <depcruise.json> | --package <dir>)
 //        [--extractor <module>] [--baseline <baseline.json>]
-//        [--write-baseline <out.json> [--allow-growth]] [--ref <git ref>]
+//        [--write-baseline <out.json> [--allow-growth] [--due-days <N>]] [--ref <git ref>]
 //   node scripts/structure-guard.js --design <design.json> --graph <depcruise.json> --package <dir>
 //        [--extractor <module>] [--arm --baseline <baseline.json>]
 //   node scripts/structure-guard.js --package <registered dir> --allow-check-edit <repo-relative file>
@@ -92,7 +92,7 @@ function loadFromCandidates(name) {
 }
 const R = loadFromCandidates('structure-rules.js');
 const LOCK = loadFromCandidates('structure-lock.js');
-const { RULES, loadGraph, notMeasured, judge, ratchet, planBaseline, edgeKey, shellWord, baselineCommand, designCheck, designProblem, designVersions, designId, componentOf, retiredSections, byPair } = R;
+const { keyOwner, recordGrandfathered, dueReport, RULES, loadGraph, notMeasured, judge, ratchet, planBaseline, edgeKey, shellWord, baselineCommand, designCheck, designProblem, designVersions, designId, componentOf, retiredSections, byPair } = R;
 
 function readJson(file, what) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -172,7 +172,7 @@ function arm(entry) {
 // note, a CI step — runs with an argument that does nothing and still exits 0, which reads as
 // "measured, nothing new" (#511). A typo lands the same way: `--baselien b.json` would run with
 // no baseline at all and judge every grandfathered violation as new.
-const FLAGS = new Set(['design', 'graph', 'package', 'extractor', 'baseline', 'write-baseline', 'allow-growth', 'arm', 'ref', 'allow-check-edit', 'proposed']);
+const FLAGS = new Set(['design', 'graph', 'package', 'extractor', 'baseline', 'write-baseline', 'allow-growth', 'arm', 'ref', 'allow-check-edit', 'proposed', 'due-days']);
 const REMOVED = { before: 'the new-module report was removed (#509): it flagged 85% of new files' };
 
 function git(cwd, ...a) {
@@ -431,6 +431,13 @@ function main(argv) {
   if (!args.design || (!args.graph && !args.package))
     return stop('usage: --design <design.json> and --graph <depcruise.json> and/or --package <dir>');
   if (args.ref && !args.package) return stop('--ref names the commit a package is measured at, so it needs --package');
+  // A due window is a date written into a reviewed file: only on a write, and only a whole number
+  // of days, so "--due-days 90d" is refused rather than read as no window (#792).
+  if (args['due-days'] !== undefined) {
+    if (!args['write-baseline']) return stop('--due-days dates the entries a baseline write records, so it needs --write-baseline');
+    if (!/^[1-9]\d*$/.test(args['due-days'])) return stop(`--due-days takes a whole number of days above 0, not ${JSON.stringify(args['due-days'])}`);
+    args.dueDays = Number(args['due-days']);
+  }
 
   let design, cruise = null, baseline = null;
   try {
@@ -615,6 +622,14 @@ function main(argv) {
               (r.proposed && r.proposed.length ? `, ${r.proposed.length} NEW on a row not yet ruled (reported, not refused)` : '') +
               (r.unjudged ? `, ${r.unjudged} baselined but COULDN'T TELL this run (kept, not fixed)` : ''))));
   }
+  const owed = dueReport(baseline, ledger);
+  if (owed && !owed.recorded)
+    print(`  due dates : the baseline records no owner or due date for its ${owed.total} grandfathered entr${owed.total === 1 ? 'y' : 'ies'} ` +
+          '(written before owners and dates were recorded) — regenerating it records an owner for each; --due-days <N> also gives each a date');
+  else if (owed)
+    print(`  due dates : ${owed.total} grandfathered entr${owed.total === 1 ? 'y' : 'ies'} — ${owed.pastDue.length} PAST DUE, ` +
+          `${owed.within} within their date, ${owed.undated} with no date, ${owed.badDate.length} with a date that is not YYYY-MM-DD` +
+          (owed.fixedPastDue ? `, ${owed.fixedPastDue} past due but fixed` : '') + ` · ${owed.noOwner} with no owner`);
   printSymbolSide(results, built && built.symbols, design, print);
   // THE LEDGER'S SIDE (#710), said on every run so "no owner violations" cannot be read off a
   // design that owns nothing, and each kind of not-judged is counted apart from "allowed".
@@ -694,6 +709,14 @@ function main(argv) {
     print('    ' + regenerate(false));
   }
 
+  if (owed && owed.recorded && (owed.pastDue.length || owed.badDate.length)) {
+    if (owed.pastDue.length) {
+      print(`\n  PAST DUE — ${owed.pastDue.length} grandfathered entr${owed.pastDue.length === 1 ? 'y is' : 'ies are'} still here after the date set for ${owed.pastDue.length === 1 ? 'it' : 'them'} (reported, not refused):`);
+      for (const d of owed.pastDue) print(`    ${d.rule.padEnd(10)} ${d.key}   (owner ${d.owner || 'none'}, due ${d.due})`);
+    }
+    for (const d of owed.badDate) print(`    UNREADABLE DATE: ${d.rule} ${d.key} — due ${JSON.stringify(d.due)} is not YYYY-MM-DD, so it is neither past due nor within it`);
+  }
+
   if (args['write-baseline']) {
     // Growth is judged against the baseline IN FORCE. Judging only against whatever sits at
     // the output path would let a write to a new path skip the refusal entirely.
@@ -718,10 +741,16 @@ function main(argv) {
       print(`\n  design changed since the previous baseline: ${previous.designId} → ${frame.id}`);
     plan.baseline = { designId: frame.id, ...plan.baseline };
     plan.baseline.measured = { modules: graph.modules.size, edges: graph.edges.length, written: new Date().toISOString() };
+    const rec = recordGrandfathered(plan.baseline.rules, previous, { ownerOf: keyOwner(design, graph.root), dueDays: args.dueDays });
+    plan.baseline.owed = rec.owed;
     // A proposal written outside the lock (#791) may name a folder not made yet.
     fs.mkdirSync(path.dirname(path.resolve(args['write-baseline'])), { recursive: true });
     fs.writeFileSync(args['write-baseline'], JSON.stringify(plan.baseline, null, 1) + '\n');
     print(`\n  baseline written: ${RULES.map(r => plan.baseline.rules[r] ? `${plan.baseline.rules[r].length} ${r}` : `${r} not measured`).join(', ')} · design ${frame.id}`);
+    const all = Object.values(rec.owed).flatMap(o => Object.values(o));
+    print(`  owners and dates: ${all.length} entr${all.length === 1 ? 'y' : 'ies'} — ${all.filter(e => e.owner).length} with an owner, ` +
+          `${all.filter(e => e.due).length} with a due date` + (rec.window ? ` (${rec.dated} given ${rec.window} by --due-days ${args.dueDays}; a date already set is never moved)` :
+          ' (none invented: set "due" per entry under "owed" in the file, or pass --due-days <N>)'));
     return 0;
   }
 

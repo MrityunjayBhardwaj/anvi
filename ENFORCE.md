@@ -1404,7 +1404,7 @@ loosened until it stops firing guards nothing.
 
 - **Report:** `node ~/.claude/anvi/scripts/structure-guard.js --design <design.json>
   --graph <depcruise.json> [--baseline <b.json>]
-  [--write-baseline <out.json> [--allow-growth]]`. Exit **0** nothing new, **1** a
+  [--write-baseline <out.json> [--allow-growth] [--due-days <N>]]`. Exit **0** nothing new, **1** a
   new violation or a baseline write that would grow, **2** NOT MEASURED. An argument it
   would otherwise ignore is NOT MEASURED too, and named: an unknown flag (#511), a flag with
   no value, or a plain word. A command copied together with the sentence after it used to
@@ -2067,6 +2067,18 @@ loosened until it stops firing guards nothing.
   never lands. Regenerating is a person's decision, because the baseline is a reviewed file.
   Until someone does, a fixed violation that comes back is grandfathered again and allowed in
   silence — the accepted cost of keeping the baseline manual (#451).
+- **Every grandfathered entry names who owes it and by when (#792).** Without an owner and a
+  date, "only down" is satisfied by never touching the file. Beside its rule sections, which
+  stay plain key lists, a written baseline carries `owed`: per rule, per key, `{ owner, due }`.
+  The owner defaults to the component of the importing file. The date is never invented: it is
+  `null` until a person writes one (`YYYY-MM-DD`) or the write is given `--due-days <N>`, which
+  dates only the entries with no date and never moves one already set. A regenerated baseline
+  carries a hand-set owner and date over. The report says on every run how many entries are
+  past due, within their date, undated or carry an unreadable date, and how many have no owner,
+  then lists each entry still present after its date, with its owner and date. A past-due entry
+  is reported, never refused, and one that was fixed is not owed. A baseline written before
+  this loads as before, and the report says it records no owners or dates. Observed on stave's
+  main branch at `1a7ec367`: all 124 grandfathered entries got an owner from the design.
 - **The graph matches the analyser, measured.** On a 297-module package: compile each file,
   read imports and `export … from` from the output, resolve against the project's tsconfig
   — 742 of 742 edges, 0 re-export mismatches, identical cycle edges. Cycles are COMPUTED
