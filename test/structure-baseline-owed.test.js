@@ -127,6 +127,13 @@ console.log('\nTHE REPORT — past due is listed; within its date, undated, fixe
   ok(/UNREADABLE DATE: divergence src\/low\/a\.ts -> src\/mid\/m\.ts — due "12\/01\/2026" is not YYYY-MM-DD/.test(o.stdout) &&
      /1 with a date that is not YYYY-MM-DD/.test(o.stdout), 'a date in another form is named as unreadable, not read as undated or as in time');
 
+  // A rule that could not look: the entry is listed, and the run says it did not see it.
+  const past2 = R.dueReport({ rules: { door: ['src/low/a.ts -> door x'], divergence: [A] },
+    owed: { door: { 'src/low/a.ts -> door x': { owner: 'low', due: past } }, divergence: { [A]: { owner: 'low', due: past } } } },
+    { door: { notMeasured: 'no type checker', fixed: [] }, divergence: { fixed: [] } });
+  ok(past2.pastDue.length === 2 && past2.pastDue.find(e => e.rule === 'door').unseen === true && past2.pastDue.find(e => e.rule === 'divergence').unseen === false,
+     'a past-due entry under a rule NOT MEASURED this run is listed and marked unseen; one under a measured rule is not');
+
   const old = write('old.json', { rules: { divergence: [A, B] } });
   const ol = run('--design', d, '--graph', g2, '--baseline', old);
   ok(ol.status === 0 && /due dates : the baseline records no owner or due date for its 2 grandfathered entries/.test(ol.stdout) && !/PAST DUE/.test(ol.stdout),

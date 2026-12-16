@@ -712,7 +712,8 @@ function main(argv) {
   if (owed && owed.recorded && (owed.pastDue.length || owed.badDate.length)) {
     if (owed.pastDue.length) {
       print(`\n  PAST DUE — ${owed.pastDue.length} grandfathered entr${owed.pastDue.length === 1 ? 'y is' : 'ies are'} still here after the date set for ${owed.pastDue.length === 1 ? 'it' : 'them'} (reported, not refused):`);
-      for (const d of owed.pastDue) print(`    ${d.rule.padEnd(10)} ${d.key}   (owner ${d.owner || 'none'}, due ${d.due})`);
+      for (const d of owed.pastDue) print(`    ${d.rule.padEnd(10)} ${d.key}   (owner ${d.owner || 'none'}, due ${d.due}` +
+        (d.unseen ? `; the ${d.rule} rule was NOT MEASURED this run, so whether it is still in the code is not known` : '') + ')');
     }
     for (const d of owed.badDate) print(`    UNREADABLE DATE: ${d.rule} ${d.key} — due ${JSON.stringify(d.due)} is not YYYY-MM-DD, so it is neither past due nor within it`);
   }

@@ -1069,7 +1069,9 @@ function dueReport(baseline, ledger, today = new Date().toISOString().slice(0, 1
     if (typeof rec.due !== 'string' || !DATE.test(rec.due)) { r.badDate.push({ rule, key, due: rec.due }); continue; }
     if (rec.due >= today) { r.within++; continue; }
     if (fixed.has(`${rule}\n${key}`)) { r.fixedPastDue++; continue; }
-    r.pastDue.push({ rule, key, owner: rec.owner || null, due: rec.due });
+    // A rule that could not look this run cannot say the entry is still there — only that the
+    // baseline still holds it past its date. Listed either way, and said which.
+    r.pastDue.push({ rule, key, owner: rec.owner || null, due: rec.due, unseen: !!(ledger && ledger[rule] && ledger[rule].notMeasured) });
   }
   return r;
 }
