@@ -310,11 +310,15 @@ function exceptionText(fresh) {
   else if (has('cycle'))
     why.push('If the cycle is deliberate, the only way to keep it is a ONE-IMPORT EXCEPTION: the design has no arrow to declare ' +
       'for a file-level cycle, so the import is recorded in the baseline as a known exception.');
+  // An entrance lives in the design; the others in the ledger. A refusal with both names both.
+  const entOnly = ledger.every(r => r === 'entrance'), entToo = ledger.includes('entrance') && !entOnly;
+  const where = entOnly ? 'design' : entToo ? 'ledger or the design' : 'ledger';
+  const whole = entOnly ? 'entrance' : entToo ? 'row or entrance' : 'row';
   if (ledger.length)
     why.push((why.length ? `For the ${ledger.join(', ')} finding${fresh.filter(f => ledger.includes(f.rule)).length === 1 ? '' : 's'}: ` : 'Last, ') +
-      `narrower than revising the ${ledger.every(r => r === 'entrance') ? 'design' : 'ledger'}: a ONE-${noun.toUpperCase()} EXCEPTION. ` +
-      `It keeps exactly this ${noun}, not the whole ${ledger.every(r => r === 'entrance') ? 'entrance' : 'row'}, and records it in the baseline ` +
-      `as a known exception while the ${ledger.every(r => r === 'entrance') ? 'design' : 'ledger'} still says no.`);
+      `narrower than revising the ${where}: a ONE-${noun.toUpperCase()} EXCEPTION. ` +
+      `It keeps exactly this ${noun}, not the whole ${whole}, and records it in the baseline ` +
+      `as a known exception while the ${where} still says no.`);
   return `${why.join(' ')} That is the user's decision — ask them. A baseline is measured from the repository's default branch, ` +
     `not the working tree, so running this before the ${noun} has merged there records nothing. Once the user has merged it, ` +
     'this records it (the growth is then recorded, not silent):';

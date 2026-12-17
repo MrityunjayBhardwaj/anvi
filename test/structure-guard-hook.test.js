@@ -206,6 +206,9 @@ console.log('\nREFUSED — a new violation that starts in the edited file:');
   ok(/narrower than revising the design: a ONE-IMPORT EXCEPTION\. It keeps exactly this import, not the whole arrow/.test(mixed) &&
      /For the owner finding: narrower than revising the ledger/.test(mixed) && !/cycle is deliberate/.test(mixed),
      'a divergence with an owner finding says both, the divergence first, and no cycle');
+  const entOwn = REF([ENT, OWN]);
+  ok(/narrower than revising the ledger or the design: a ONE-IMPORT EXCEPTION\. It keeps exactly this import, not the whole row or entrance/.test(entOwn) &&
+     /while the ledger or the design still says no/.test(entOwn), 'an entrance beside an owner finding names both the ledger and the design');
   const divCyc = REF([{ rule: 'divergence', key: 'src/a/x.ts -> src/b/y.ts', pair: 'a -> b', detail: 'd' }, { rule: 'cycle', key: 'src/a/x.ts -> src/b/y.ts', detail: 'part of a cycle' }]);
   ok(/not the whole arrow/.test(divCyc) && !/If the cycle is deliberate/.test(divCyc),
      'a divergence that is also on a cycle reads as before: the arrow sentence alone, the exception keeping that one import either way');
