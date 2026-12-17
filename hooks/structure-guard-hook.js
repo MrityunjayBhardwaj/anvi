@@ -283,7 +283,7 @@ function refusalText(pkgName, rel, fresh, examined, pkgDir, entry, design, workt
     // The design id is in the refusal itself (#536): refusals are counted per design version, and
     // the transcript is the only record a refusal leaves.
     `(judged under design ${R.designId(design)}, against its baseline over ${examined.modules} modules and ${examined.edges} edges)\n` +
-    'Remedies:\n' + remedies.join('\n') + '\n' + exceptionText(pairs.length > 0) + '\n' +
+    'Remedies:\n' + remedies.join('\n') + '\n' + exceptionText(fresh) + '\n' +
     baselineCommand(pkgDir, entry, true, worktree);
 }
 
@@ -293,15 +293,30 @@ function refusalText(pkgName, rel, fresh, examined, pkgDir, entry, design, workt
 // it is: narrower than declaring the arrow (one file-to-file import, not every file of one
 // component reaching the other), which makes it the right tool for a deliberate, temporary
 // exception such as a refactor in progress. For a file-level cycle the design has no arrow to
-// declare, so there it is the only way to keep a deliberate one.
-function exceptionText(divergent) {
-  const why = divergent
-    ? 'Last, and narrower than revising the design: a ONE-IMPORT EXCEPTION. It keeps exactly this import, not the whole ' +
-      'arrow, and records it in the baseline as a known exception while the design still says no.'
-    : 'If the cycle is deliberate, the only way to keep it is a ONE-IMPORT EXCEPTION: the design has no arrow to declare ' +
-      'for a file-level cycle, so the import is recorded in the baseline as a known exception.';
-  return `${why} That is the user's decision — ask them. A baseline is measured from the repository's default branch, ` +
-    'not the working tree, so running this before the import has merged there records nothing. Once the user has merged it, ' +
+// declare, so there it is the only way to keep a deliberate one. A ledger finding (owner,
+// entrance, door, reads) has no cycle in it and no arrow to compare against: its exception keeps
+// one reach while the ledger still says no (#818). So the wording follows the rules actually in
+// the refusal — the cycle sentence once followed every refusal without a divergence pair.
+const LEDGER_RULES = ['owner', 'entrance', 'door', 'reads'];
+function exceptionText(fresh) {
+  const has = rule => fresh.some(f => f.rule === rule);
+  const ledger = LEDGER_RULES.filter(has);
+  const onlyReach = fresh.every(f => f.rule === 'door' || f.rule === 'reads');
+  const noun = onlyReach ? 'reach' : 'import';
+  const why = [];
+  if (has('divergence'))
+    why.push('Last, and narrower than revising the design: a ONE-IMPORT EXCEPTION. It keeps exactly this import, not the whole ' +
+      'arrow, and records it in the baseline as a known exception while the design still says no.');
+  else if (has('cycle'))
+    why.push('If the cycle is deliberate, the only way to keep it is a ONE-IMPORT EXCEPTION: the design has no arrow to declare ' +
+      'for a file-level cycle, so the import is recorded in the baseline as a known exception.');
+  if (ledger.length)
+    why.push((why.length ? `For the ${ledger.join(', ')} finding${fresh.filter(f => ledger.includes(f.rule)).length === 1 ? '' : 's'}: ` : 'Last, ') +
+      `narrower than revising the ${ledger.every(r => r === 'entrance') ? 'design' : 'ledger'}: a ONE-${noun.toUpperCase()} EXCEPTION. ` +
+      `It keeps exactly this ${noun}, not the whole ${ledger.every(r => r === 'entrance') ? 'entrance' : 'row'}, and records it in the baseline ` +
+      `as a known exception while the ${ledger.every(r => r === 'entrance') ? 'design' : 'ledger'} still says no.`);
+  return `${why.join(' ')} That is the user's decision — ask them. A baseline is measured from the repository's default branch, ` +
+    `not the working tree, so running this before the ${noun} has merged there records nothing. Once the user has merged it, ` +
     'this records it (the growth is then recorded, not silent):';
 }
 

@@ -187,6 +187,31 @@ console.log('\nREFUSED — a new violation that starts in the edited file:');
     '/pkg', { design: '/d.json', baseline: '/b.json' }, { components: { a: {} }, allowed: [] });
   ok(/If the cycle is deliberate, the only way to keep it is a ONE-IMPORT EXCEPTION/.test(cyc) && !/narrower than revising/.test(cyc) &&
      /--allow-growth/.test(cyc), 'a cycle-only refusal offers the exception as the only way to keep a deliberate cycle');
+  // A LEDGER FINDING IS NOT A CYCLE (#818): the exception's wording follows the rules present.
+  const OWN = { rule: 'owner', key: 'src/a/x.ts -> lib', pair: 'a -> b', package: 'lib', owner: 'b', row: 'lib', detail: 'b owns lib' };
+  const DOOR = { rule: 'door', key: 'src/a/x.ts -> door b#d: f', row: 'b#d', owner: 'b', symbol: 'f', detail: 'b owns the door' };
+  const ENT = { rule: 'entrance', key: 'src/a/x.ts -> src/b/deep.ts', pair: 'a -> b', component: 'b', entrance: ['src/b/index.ts'], detail: 'past the entrance' };
+  const REF = (fresh) => H.refusalText('p', 'src/a/x.ts', fresh, { modules: 2, edges: 2 }, '/pkg', { design: '/d.json', baseline: '/b.json' },
+    { components: { a: { dirs: ['a'] }, b: { dirs: ['b'] } }, allowed: [] });
+  const own = REF([OWN]);
+  ok(!/cycle/i.test(own) && /Last, narrower than revising the ledger: a ONE-IMPORT EXCEPTION\. It keeps exactly this import, not the whole row/.test(own) &&
+     /--allow-growth/.test(own), 'an owner-only refusal says nothing of a cycle, and words the exception against the ledger row');
+  const door = REF([DOOR]);
+  ok(!/cycle/i.test(door) && /a ONE-REACH EXCEPTION\. It keeps exactly this reach/.test(door) && /before the reach has merged/.test(door),
+     'a door-only refusal names a reach, not an import, and no cycle');
+  const ent = REF([ENT]);
+  ok(!/cycle/i.test(ent) && /narrower than revising the design: a ONE-IMPORT EXCEPTION\. It keeps exactly this import, not the whole entrance/.test(ent),
+     'an entrance-only refusal words the exception against the design\'s entrance');
+  const mixed = REF([{ rule: 'divergence', key: 'src/a/x.ts -> src/b/y.ts', pair: 'a -> b', detail: 'd' }, OWN]);
+  ok(/narrower than revising the design: a ONE-IMPORT EXCEPTION\. It keeps exactly this import, not the whole arrow/.test(mixed) &&
+     /For the owner finding: narrower than revising the ledger/.test(mixed) && !/cycle is deliberate/.test(mixed),
+     'a divergence with an owner finding says both, the divergence first, and no cycle');
+  const divCyc = REF([{ rule: 'divergence', key: 'src/a/x.ts -> src/b/y.ts', pair: 'a -> b', detail: 'd' }, { rule: 'cycle', key: 'src/a/x.ts -> src/b/y.ts', detail: 'part of a cycle' }]);
+  ok(/not the whole arrow/.test(divCyc) && !/If the cycle is deliberate/.test(divCyc),
+     'a divergence that is also on a cycle reads as before: the arrow sentence alone, the exception keeping that one import either way');
+  const cycOwn = REF([{ rule: 'cycle', key: 'src/a/x.ts -> src/a/y.ts', detail: 'part of a cycle' }, OWN]);
+  ok(/If the cycle is deliberate/.test(cycOwn) && /For the owner finding: narrower than revising the ledger/.test(cycOwn),
+     'a real cycle beside an owner finding keeps its cycle sentence and adds the ledger one');
   // The --package word alone: the extractor case below owns what sits between the other flags.
   ok(odd.includes("--package '/tmp/it'\\''s a pkg' "),
      'the command quotes a path with a space and an apostrophe as one shell word');
