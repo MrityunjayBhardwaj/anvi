@@ -2078,7 +2078,10 @@ loosened until it stops firing guards nothing.
   design) and words it as what it is: narrower than declaring the arrow, since it covers one
   file-to-file import rather than every file of one component. That makes it the tool for a
   deliberate, temporary exception such as a refactor in progress. For a file-level cycle the
-  design has no arrow to declare, so there it is the only way to keep a deliberate cycle. The refusal prints the
+  design has no arrow to declare, so there it is the only way to keep a deliberate cycle. A ledger
+  finding (owner, entrance, door, reads) has no cycle in it: its exception is worded against the
+  ledger row (or, for an entrance, the design), and a door or reads refusal calls it one reach,
+  not one import (#818). A refusal with several kinds says each, divergence or cycle first. The refusal prints the
   exact command, built from the registry entry it judged against (`--package`, `--design`,
   `--extractor` when registered, `--baseline` and `--write-baseline` on the same file,
   `--allow-growth`). The one exception is a baseline in the root-owned lock directory: there
