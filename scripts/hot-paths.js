@@ -17,8 +17,9 @@
 //             a budget is the owner's ruling, never this tool's.
 //   budget    judge every manifest row that has a budget against a snapshot. The control is the
 //             same edge before the change (--before). Prints the manifest's id beside every figure.
-//   wrong-fire  record that a hot-path notice was wrong for an edit, so wrong fires are counted
-//             beside fires (the guard records each fire in the same log).
+//   wrong-fire  record that a hot-path notice (or, with --kind duplicate, a duplicate-definition
+//             notice, #794) was wrong for an edit, so wrong fires are counted beside fires (the
+//             guard records each fire in the same log).
 //
 // WHAT "ON THE CALL PATH" MEANS HERE, stated as the predicate it runs: starting from the named
 // function, every call or `new` in its body (closures written inside it included — they are
@@ -40,6 +41,7 @@
 //   node scripts/hot-paths.js budget --design <design.json> --snapshot <snap.json> [--before <snap.json>]
 //        [--state-dir <dir>] [--package <dir>]
 //   node scripts/hot-paths.js wrong-fire --package <dir> --from <file> --to <file> --reason "<why>" [--state-dir <dir>]
+//   node scripts/hot-paths.js wrong-fire --kind duplicate --package <dir> --file <file> --name <name> --reason "<why>" [--state-dir <dir>]
 //
 // Exit (budget): 0 every budgeted row read and within budget · 1 a row over budget · 3 NOT
 //   MEASURED: a row the snapshot cannot answer, no row with a budget, a snapshot from a disabled
@@ -57,7 +59,7 @@ const REPEATABLE = new Set(['snapshot']);
 const FLAGS = {
   propose: new Set(['design', 'package', 'root', 'unit', 'metric', 'frame', 'depth', 'typescript', 'snapshot', 'rate', 'instrument', 'measured', 'json']),
   budget: new Set(['design', 'snapshot', 'before', 'state-dir', 'package']),
-  'wrong-fire': new Set(['package', 'from', 'to', 'reason', 'state-dir']),
+  'wrong-fire': new Set(['kind', 'package', 'from', 'to', 'file', 'name', 'reason', 'state-dir']),
 };
 
 class Stop extends Error {}
@@ -182,7 +184,21 @@ function budget(args, print) {
 }
 
 // ── wrong-fire ──────────────────────────────────────────────────────────────────────────────
+// `--kind duplicate` (#794): the guard's duplicate-definition notice, counted in its own log the
+// same way — one command records a wrong fire for either notice the guard gives.
+const DUP_LOG_NAME = 'duplicate-notices.jsonl';
 function wrongFire(args, print) {
+  const kind = args.kind === undefined ? 'hot-path' : String(args.kind);
+  if (kind !== 'hot-path' && kind !== 'duplicate') stop(`usage: wrong-fire --kind hot-path|duplicate … (got --kind ${JSON.stringify(kind)})`);
+  if (kind === 'duplicate') {
+    for (const k of ['package', 'file', 'name', 'reason']) if (!args[k] || !String(args[k]).trim()) stop(`usage: wrong-fire --kind duplicate --package <dir> --file <file> --name <name> --reason "<why>" (missing --${k})`);
+    const dir = args['state-dir'] || STATE_DIR;
+    fs.mkdirSync(dir, { recursive: true });
+    const row = { ts: new Date().toISOString(), kind: 'wrong', package: path.resolve(args.package), file: args.file, name: args.name, reason: args.reason };
+    fs.appendFileSync(path.join(dir, DUP_LOG_NAME), JSON.stringify(row) + '\n');
+    print(`hot-paths: recorded a wrong duplicate notice for ${args.name} in ${args.file} in ${path.join(dir, DUP_LOG_NAME)}`);
+    return 0;
+  }
   for (const k of ['package', 'from', 'to', 'reason']) if (!args[k] || !String(args[k]).trim()) stop(`usage: wrong-fire --package <dir> --from <file> --to <file> --reason "<why>" (missing --${k})`);
   const dir = args['state-dir'] || STATE_DIR;
   fs.mkdirSync(dir, { recursive: true });

@@ -1689,6 +1689,18 @@ loosened until it stops firing guards nothing.
   test (exit 0 within, 1 over budget, 3 NOT MEASURED — nothing budgeted, a metric the snapshot
   lacks, or a disabled profiler, never a pass); `hot-paths.js wrong-fire` records a notice that
   was wrong for its edit, and the budget report prints fires and wrong fires per edge.
+- **A copied function is told, never refused (#794, owner's ruling 2026-12-18).** The refusal's
+  claim is touches of owned resources: an import, call or read of something another component
+  owns. A copy imports nothing owned, so no rule fires on it. Instead, an allowed edit that ADDS a
+  top-level name (a function with a body, a class, or a variable bound to a function or class)
+  that a module of ANOTHER component already defines gets a DUPLICATE notice naming the existing
+  homes, once per session per file and name, and each notice told is recorded as a fire in
+  `duplicate-notices.jsonl`. A name the file already defined, a copy inside one component, and a
+  file no component claims say nothing. The names are read by the TypeScript extractor into the
+  graph cache (cache format 4); an extractor that reads none is said as NOT MEASURED once per
+  session, never as "no copy". `hot-paths.js wrong-fire --kind duplicate --package <d> --file <f>
+  --name <n> --reason "<why>"` records a notice that was wrong for its edit. The after-shell pass
+  does not give this notice yet (#824).
 - **Type-only imports are judged only when the design counts them (#605).** Compiled output
   drops an import that only names types, so by default such a dependency is absent from the
   graph — never refused, and an edge carried only by types reads as unused. A design with

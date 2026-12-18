@@ -133,6 +133,26 @@ function globalAccessesOf(ts, sf) {
   return out;
 }
 
+// The names a file DEFINES at its top level (#794): a function with a body, a class, and a
+// variable bound to a function, an arrow or a class — exported or not, since a copy is a copy
+// whether or not it is exported. Read from the syntax alone. An ambient declaration (`declare`, an
+// overload signature, anything in a declaration file) defines nothing that runs, so it is left
+// out. A `default` export with no name has no name to collide on. ONE predicate: the guard's
+// duplicate notice reads it from the graph cache, so it is extracted once per file, not per edit.
+function definitionsOf(ts, sf) {
+  if (sf.isDeclarationFile) return [];
+  const ambient = n => !!(ts.getCombinedModifierFlags(n) & ts.ModifierFlags.Ambient);
+  const isFnLike = e => !!e && (ts.isArrowFunction(e) || ts.isFunctionExpression(e) || ts.isClassExpression(e));
+  const out = new Set();
+  for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name && st.body && !ambient(st)) out.add(st.name.text);
+    else if (ts.isClassDeclaration(st) && st.name && !ambient(st)) out.add(st.name.text);
+    else if (ts.isVariableStatement(st) && !ambient(st))
+      for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && isFnLike(d.initializer)) out.add(d.name.text);
+  }
+  return [...out].sort();
+}
+
 function tsExtractor(pkgDir) {
   let tsPath;
   try { tsPath = require.resolve('typescript', { paths: [pkgDir] }); }
@@ -276,7 +296,7 @@ function tsExtractor(pkgDir) {
     const kind = m => m.use ? 'import' : m.reexport ? 'export' : null;
     return { edges: [...found].map(([target, e]) => [target, kind(e.run), kind(e.type)]),
              externals: [...bare].map(([spec, e]) => [spec, kind(e.run), kind(e.type), e.target]), unresolved, unresolvedTypes,
-             globals: [...new Set(globalAccessesOf(ts, sf).map(a => a.name))].sort() };
+             globals: [...new Set(globalAccessesOf(ts, sf).map(a => a.name))].sort(), defines: definitionsOf(ts, sf) };
   }
 
   // The id names what an edge carries: a cache written before edges carried "type-only" holds
@@ -285,7 +305,8 @@ function tsExtractor(pkgDir) {
   // `+forms` (#726): a cache written before `import x = require`, triple-slash references and
   // declaration files were read must not read as "this package uses none of them". `+globals`
   // (#801): a cache written before global accesses were read must not read as "reads none".
-  return { id: `typescript@${ts.version}+types+externals+forms+globals`, configFiles: [...new Set(configFiles)], edges };
+  // `+defines` (#794): one written before definitions were read must not read as "defines none".
+  return { id: `typescript@${ts.version}+types+externals+forms+globals+defines`, configFiles: [...new Set(configFiles)], edges };
 }
 
 function loadExtractor(entry, pkgDir) {
@@ -303,10 +324,10 @@ function edgeKinds(edge) {
 }
 
 // The cache entry's shape. Bumped when an entry starts carrying something an older one lacks
-// (2: `externals`, #710; 3: `globals`, #801): a named extractor's id need not change when the
+// (2: `externals`, #710; 3: `globals`, #801; 4: `defines`, #794): a named extractor's id need not change when the
 // builder's does, so the format is in the key, and every older cache rebuilds instead of reading
 // as "none of those".
-const CACHE_FORMAT = 3;
+const CACHE_FORMAT = 4;
 
 const statOf = p => { try { const s = fs.statSync(p); return { mtimeMs: s.mtimeMs, size: s.size }; } catch { return null; } };
 
@@ -336,13 +357,15 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
 
   let extracted = 0, dirty = !cacheValid;
   const perFile = {};
-  const NONE = { edges: [], externals: [], unresolved: 0, unresolvedTypes: 0, globals: [] };
+  const NONE = { edges: [], externals: [], unresolved: 0, unresolvedTypes: 0, globals: [], defines: [] };
   // `globals` stays absent when an extractor does not read them (a named extractor), so the graph
   // can say it could not look rather than "no file reaches a global" (#801).
   const entry = got => ({ edges: got.edges || [], externals: got.externals || [], unresolved: got.unresolved || 0, unresolvedTypes: got.unresolvedTypes || 0,
-    ...(Array.isArray(got.globals) ? { globals: got.globals } : {}) });
+    ...(Array.isArray(got.globals) ? { globals: got.globals } : {}), ...(Array.isArray(got.defines) ? { defines: got.defines } : {}) });
   for (const rel of files) {
-    if (proposed && rel === proposed.rel) continue;
+    // The proposed file's DISK version is read too (from the cache when it is fresh): what the edit
+    // adds is the proposed version less this one (#794). A new file has no disk version.
+    if (proposed && rel === proposed.rel && isNew) continue;
     // Decided here, not left to each extractor: a file that is not a script (a JSON module) has no
     // outgoing edges whoever extracts, and a named extractor must not have to know that. A
     // declaration file is handed on (#726): what it names compiles away, but it names things.
@@ -364,7 +387,9 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
       fs.renameSync(tmp, cachePath);
     } catch { /* an unwritable cache costs speed, never correctness */ }
   }
+  let before = null;
   if (proposed) {
+    before = isNew ? NONE : perFile[proposed.rel] || null;
     const got = extracts(proposed.rel) ? extractor.edges(proposed.rel, proposed.content) : NONE;
     perFile[proposed.rel] = entry(got);
   }
@@ -418,7 +443,13 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
   graph.globalAccess = records.every(([, f]) => Array.isArray(f.globals))
     ? new Map(records.filter(([, f]) => f.globals.length).map(([source, f]) => [source, new Set(f.globals)]))
     : null;
+  // Top-level definitions per module (#794), the same way: `null` when any record lacks them, so
+  // the duplicate notice says it could not look. `definedBefore`: the edited file's names on disk.
+  graph.definitions = records.every(([, f]) => Array.isArray(f.defines))
+    ? new Map(records.filter(([, f]) => f.defines.length).map(([source, f]) => [source, new Set(f.defines)]))
+    : null;
+  graph.definedBefore = proposed ? (before && Array.isArray(before.defines) ? new Set(before.defines) : null) : undefined;
   return { graph, stats: { files: files.length, extracted, cacheValid, isNew: !!isNew, extractor: extractor.id } };
 }
 
-module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph, globalAccessesOf, GLOBAL_OBJECTS };
+module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph, globalAccessesOf, definitionsOf, GLOBAL_OBJECTS };

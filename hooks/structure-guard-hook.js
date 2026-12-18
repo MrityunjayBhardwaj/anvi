@@ -375,6 +375,31 @@ function recordHotFires(stateDir, pkgDir, sessionId, rows) {
   fs.appendFileSync(file, rows.map(h => JSON.stringify({ ts, kind: 'fired', package: pkgDir, from: h.from, to: h.to, session: sessionId || null })).join('\n') + '\n');
 }
 
+// THE DUPLICATE NOTICE (#794, owner's ruling 2026-12-18). The refusal judges touches of owned
+// resources; a copied function or a second registry imports nothing owned, so it is TOLD, never
+// refused: a top-level name this edit adds that another component already defines, with its
+// homes. The condition its advice turns off is the name being defined here: import it from its
+// home, or name the different thing differently. Once per session per file and name. A reader who
+// finds it wrong records that (`hot-paths.js wrong-fire --kind duplicate`), so wrong fires are
+// counted beside fires.
+function dupNoticeKind(rel, name) {
+  return 'dup-' + crypto.createHash('sha1').update(`${rel}#${name}`).digest('hex').slice(0, 12);
+}
+function dupNoticeText(pkgName, rel, d, pkgDir) {
+  const homes = d.homes.slice(0, 3).map(h => `${h.file} (${h.component})`).join(', ') + (d.homes.length > 3 ? `, and ${d.homes.length - 3} more` : '');
+  return `structure guard: DUPLICATE (a notice, not a refusal) — ${pkgName}: this edit defines ${d.name} in ${rel}` +
+    `${d.component ? ` (${d.component})` : ''}, and ${d.homes.length === 1 ? 'it already has a home' : `${d.homes.length} other components already define it`}: ${homes}. ` +
+    `If it is the same job, use it from its home instead of copying it; if it is a different thing, a different name keeps the two apart. ` +
+    `If this notice is wrong for the edit, record it: node ${HOT_TOOL} wrong-fire --kind duplicate --package ${pkgDir} --file ${rel} --name ${d.name} --reason "<why>"`;
+}
+function recordDupFires(stateDir, pkgDir, sessionId, rel, dups) {
+  if (!dups || !dups.length) return;
+  const file = path.join(stateDir, 'duplicate-notices.jsonl');
+  fs.mkdirSync(stateDir, { recursive: true });
+  const ts = new Date().toISOString();
+  fs.appendFileSync(file, dups.map(d => JSON.stringify({ ts, kind: 'fired', package: pkgDir, file: rel, name: d.name, homes: d.homes.map(h => h.file), session: sessionId || null })).join('\n') + '\n');
+}
+
 // Every tool in the registered matcher is in exactly one of these; a test derives the matcher
 // from the registrar and asserts it, so the two lists cannot drift apart in silence (#533).
 const JUDGED_TOOLS = ['Write', 'Edit'];
@@ -511,7 +536,15 @@ function evaluate(payload, deps) {
   // refused one never lands, and the refusal is the one answer a hook prints.
   const hot = R.hotPathsTouched ? R.hotPathsTouched(design, built.graph, owner.rel) : [];
   const hotNotices = hot.length ? [...hot.map(h => [hotNoticeKind(h), hotNoticeText(pkgName, h)]), ['hot-advice-' + crypto.createHash('sha1').update(home).digest('hex').slice(0, 8), hotAdviceText(hot, home)]] : [];
+  // A name this edit adds that another component already defines (#794): told, never refused.
+  // Could not look is said once per session per package, never read as "no copy".
+  const dupRead = R.duplicateDefinitions ? R.duplicateDefinitions(built.graph, design, owner.rel) : { added: [], dups: [] };
+  const dups = dupRead.dups || [];
+  const dupNotices = dupRead.notMeasured
+    ? [['dup-unread-' + crypto.createHash('sha1').update(home).digest('hex').slice(0, 8), `structure guard: NOT MEASURED in ${pkgName} — duplicate definitions: ${dupRead.notMeasured}. A copied function is not being looked for; that is not "no copy".`]]
+    : dups.map(d => [dupNoticeKind(owner.rel, d.name), dupNoticeText(pkgName, owner.rel, d, home)]);
   if (!fresh.length) return { decision: 'allow', why: 'nothing new starts in this file', examined, elsewhere, fixed, onDisk, unbaselinedNotice, proposed, hot, hotNotices, hotPackage: home,
+    dups, dupNotices, dupRel: owner.rel,
     // Keyed by file, rule and member names — not by line, so an edit that only moves lines is not told again.
     symbolNotice, symbolKind: symbolNotice ? 'symbols-' + crypto.createHash('sha1').update([owner.rel,
       ...['door', 'reads'].filter(r => ledger[r].notMeasured), ...[...new Set(anyReceivers.map(c => c.member))].sort()].join('|')).digest('hex').slice(0, 12) : null,
@@ -871,7 +904,7 @@ function noticesOnce(sessionId, notices, stateDir, event = 'PreToolUse') {
   return due.map(([kind]) => kind);
 }
 
-module.exports = { stored, gitRootOf, cacheFor, baselineCommand, claimOnce, realNear, checkoutOf, checkoutMatch, packageFor, proposedContent, refusalText, evaluate, unmappedKind, hotNoticeKind, hotNoticeText, hotAdviceText, recordHotFires, JUDGED_TOOLS, UNJUDGED_TOOLS, noticeOnce, noticesOnce, pruneNotices, recordFailure,
+module.exports = { stored, gitRootOf, cacheFor, baselineCommand, claimOnce, realNear, checkoutOf, checkoutMatch, packageFor, proposedContent, refusalText, evaluate, unmappedKind, hotNoticeKind, hotNoticeText, hotAdviceText, recordHotFires, dupNoticeKind, dupNoticeText, recordDupFires, JUDGED_TOOLS, UNJUDGED_TOOLS, noticeOnce, noticesOnce, pruneNotices, recordFailure,
   shadowCheck, shadowLogPath, recordShadow, checkVersion, runCheck, checkFileRefusal, reachRefusal, goPath, liveGo, recordGo, CHECK_MODES, GO_TTL_MS, REGISTRY, STATE_DIR,
   registryInForce: LOCK.registryInForce, LOCKED: LOCK.LOCKED, NOTICE_TTL_MS, LOG_MAX_BYTES, CHECK_TIMEOUT_MS, HOOK_BUDGET_MS, EXIT_MARGIN_MS, CHECK_MIN_MS };
 
@@ -947,13 +980,16 @@ if (require.main === module) {
           : `structure guard: NOT MEASURED — ${result.why}. Edits there are not being checked this session.`]);
       if (result.decision === 'allow')
         notices.push(['fixed', result.notice], ['landed', result.landedNotice], [result.unmappedKind, result.unmappedNotice], ['unbaselined', result.unbaselinedNotice],
-          [result.symbolKind, result.symbolNotice], [result.proposedKind, result.proposedNotice], ...(result.hotNotices || []));
+          [result.symbolKind, result.symbolNotice], [result.proposedKind, result.proposedNotice], ...(result.hotNotices || []), ...(result.dupNotices || []));
       if (row && row.notice) notices.push([row.noticeKind, row.notice]);
       const due = noticesOnce(payload.session_id, notices.filter(([, t]) => t), STATE_DIR);
       // Only the hot rows actually told this time are fires: a marker already set means not told.
       if (result.decision === 'allow' && result.hot && result.hot.length && due) try {
         recordHotFires(STATE_DIR, result.hotPackage, payload.session_id, result.hot.filter(h => due.includes(hotNoticeKind(h))));
       } catch (e) { try { recordFailure(LOG, `${new Date().toISOString()}\thot-path fire not recorded: ${e && e.message}\n`); } catch { /* nothing more */ } }
+      if (result.decision === 'allow' && result.dups && result.dups.length && due) try {
+        recordDupFires(STATE_DIR, result.hotPackage, payload.session_id, result.dupRel, result.dups.filter(d => due.includes(dupNoticeKind(result.dupRel, d.name))));
+      } catch (e) { try { recordFailure(LOG, `${new Date().toISOString()}\tduplicate fire not recorded: ${e && e.message}\n`); } catch { /* nothing more */ } }
       process.exit(0);
     } catch (e) {
       // Fail open on its own bugs — and record it, because a crash and "nothing to refuse"
