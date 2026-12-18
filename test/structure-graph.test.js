@@ -331,7 +331,7 @@ console.log('\nTHE TYPESCRIPT EXTRACTOR ON REAL SOURCE — run when STRUCTURE_TS
     const ex = S.tsExtractor(P3);
     const got = rel => Object.fromEntries(ex.edges(rel, fs.readFileSync(path.join(P3, rel), 'utf8')).edges.map(([t, run, type]) => [t, [run, type]]));
     const a = got('src/a.ts'), sR = got('src/s.ts');
-    ok(!ex.notMeasured && /\+types\+externals\+forms$/.test(ex.id), `the extractor runs on TypeScript ${ex.id} and names that edges carry type-only marks, packages, and the forms of #726`);
+    ok(!ex.notMeasured && /\+types\+externals\+forms\+globals$/.test(ex.id), `the extractor runs on TypeScript ${ex.id} and names that edges carry type-only marks, packages, the forms of #726 and global accesses (#801)`);
     ok(JSON.stringify(a['src/t.ts']) === '[null,"import"]', `\`import type\` compiled away (got ${JSON.stringify(a['src/t.ts'])})`);
     ok(JSON.stringify(a['src/u.ts']) === '[null,"import"]', `an import whose names are only used as types compiled away (got ${JSON.stringify(a['src/u.ts'])})`);
     ok(JSON.stringify(a['src/q.ts']) === '[null,"import"]', `\`typeof import('./q')\` in a type is a compiled-away use (got ${JSON.stringify(a['src/q.ts'])})`);

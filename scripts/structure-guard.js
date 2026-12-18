@@ -636,6 +636,13 @@ function main(argv) {
     if (own.untold.length > 10) print(`      … and ${own.untold.length - 10} more`);
     for (const c of own.couldntTell)
       print(`    couldn't tell: ${c.package} has no owner yet — touched by ${Object.entries(c.touchers).map(([k, v]) => `${k} (${v})`).join(', ')}`);
+    // Reads through a global (#801), said every run zero included: which globals the rows name, how
+    // many reads of them were judged, and when the graph could not read them, that it could not.
+    const named = own.globals || [];
+    if (!named.length) print('    globals: no row names a global, so a library read through one (globalThis.X) is not judged');
+    else if ((own.globalsUnread || []).length)
+      print(`    globals: NOT READ — this graph does not carry global accesses (${own.globalsUnread.join(', ')}); give --package`);
+    else print(`    globals: ${named.join(', ')} — ${own.globalReads} read${own.globalReads === 1 ? '' : 's'} judged; a bare name with no globalThis/window/self is not seen`);
     for (const id of own.unverified) print(`    UNVERIFIED: ${id} — no instrument can confirm its owner is the only toucher`);
     if (own.unlisted.length) print(`    not in the ledger: ${own.unlisted.join(', ')}`);
   }

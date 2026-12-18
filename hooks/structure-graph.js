@@ -90,6 +90,49 @@ const inCorpus = (rel, design) => {
     !rel.split('/').includes('node_modules');
 };
 
+// The properties a file reaches on the global object (#801), read from the SOURCE (a cast such as
+// `(globalThis as unknown as { soundMap?: unknown }).soundMap` is still the global): a property
+// access or a string-keyed element access whose object, once parentheses, `as`, `satisfies`, `!`
+// and `<T>` are unwrapped, is the identifier `globalThis`, `window` or `self`. Reads and writes
+// both count for the graph — a write outside the owner replaces the library's object, which is a
+// touch too. A variable holding the global object counts as the global object (below). A bare
+// identifier (`soundMap` with no object) is not seen: it is indistinguishable here from a local
+// name, and the owner rule says so wherever it judges globals. ONE predicate:
+// the ownership index (scripts/ownership-index.js) calls this too, so the two cannot drift apart.
+// Returns every access: { name, node, write } (`write` when it is the left side of `=`).
+const GLOBAL_OBJECTS = new Set(['globalThis', 'window', 'self']);
+function globalAccessesOf(ts, sf) {
+  const out = [];
+  const unwrap = e => {
+    while (e && (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) ||
+                 ts.isTypeAssertionExpression(e) || (ts.isSatisfiesExpression && ts.isSatisfiesExpression(e)))) e = e.expression;
+    return e;
+  };
+  const isGlobalObject = e => { const x = unwrap(e); return !!x && ts.isIdentifier(x) && GLOBAL_OBJECTS.has(x.text); };
+  // A variable that holds the global object (`const g = globalThis as unknown as {…}`; t11 r3's own
+  // test wrote `g.soundMap = …`) is the global object too, within the file that declares it. By
+  // name, so a later local of the same name in another scope is read as the global as well: the
+  // over-reach errs toward seeing a touch, which a baseline or a review can clear.
+  const aliases = new Set();
+  const collect = n => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isGlobalObject(n.initializer)) aliases.add(n.name.text);
+    ts.forEachChild(n, collect);
+  };
+  collect(sf);
+  const onGlobal = e => { const x = unwrap(e); return !!x && ts.isIdentifier(x) && (GLOBAL_OBJECTS.has(x.text) || aliases.has(x.text)); };
+  const isWrite = n => { let p = n.parent; while (p && ts.isParenthesizedExpression(p)) { n = p; p = p.parent; }
+    return !!p && ts.isBinaryExpression(p) && p.left === n && p.operatorToken.kind === ts.SyntaxKind.EqualsToken; };
+  const visit = n => {
+    if (ts.isPropertyAccessExpression(n) && onGlobal(n.expression) && ts.isIdentifier(n.name)) out.push({ name: n.name.text, node: n, write: isWrite(n) });
+    else if (ts.isElementAccessExpression(n) && onGlobal(n.expression) && n.argumentExpression &&
+             (ts.isStringLiteral(n.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(n.argumentExpression)))
+      out.push({ name: n.argumentExpression.text, node: n, write: isWrite(n) });
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
 function tsExtractor(pkgDir) {
   let tsPath;
   try { tsPath = require.resolve('typescript', { paths: [pkgDir] }); }
@@ -142,7 +185,7 @@ function tsExtractor(pkgDir) {
   const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 
   function edges(rel, content) {
-    if (!extracts(rel)) return { edges: [], externals: [], unresolved: 0 };
+    if (!extracts(rel)) return { edges: [], externals: [], unresolved: 0, globals: [] };
     const abs = path.join(pkgDir, rel);
     const sf = ts.createSourceFile(abs, content, ts.ScriptTarget.Latest, false);
     const source = specifiers(sf);
@@ -232,15 +275,17 @@ function tsExtractor(pkgDir) {
     }
     const kind = m => m.use ? 'import' : m.reexport ? 'export' : null;
     return { edges: [...found].map(([target, e]) => [target, kind(e.run), kind(e.type)]),
-             externals: [...bare].map(([spec, e]) => [spec, kind(e.run), kind(e.type), e.target]), unresolved, unresolvedTypes };
+             externals: [...bare].map(([spec, e]) => [spec, kind(e.run), kind(e.type), e.target]), unresolved, unresolvedTypes,
+             globals: [...new Set(globalAccessesOf(ts, sf).map(a => a.name))].sort() };
   }
 
   // The id names what an edge carries: a cache written before edges carried "type-only" holds
   // none of them, and must be rebuilt rather than read as a graph with no type imports. Likewise
   // `+externals`: a cache written before packages were recorded must not read as "imports none".
   // `+forms` (#726): a cache written before `import x = require`, triple-slash references and
-  // declaration files were read must not read as "this package uses none of them".
-  return { id: `typescript@${ts.version}+types+externals+forms`, configFiles: [...new Set(configFiles)], edges };
+  // declaration files were read must not read as "this package uses none of them". `+globals`
+  // (#801): a cache written before global accesses were read must not read as "reads none".
+  return { id: `typescript@${ts.version}+types+externals+forms+globals`, configFiles: [...new Set(configFiles)], edges };
 }
 
 function loadExtractor(entry, pkgDir) {
@@ -258,9 +303,10 @@ function edgeKinds(edge) {
 }
 
 // The cache entry's shape. Bumped when an entry starts carrying something an older one lacks
-// (2: `externals`, #710): a named extractor's id need not change when the builder's does, so the
-// format is in the key, and every older cache rebuilds instead of reading as "none of those".
-const CACHE_FORMAT = 2;
+// (2: `externals`, #710; 3: `globals`, #801): a named extractor's id need not change when the
+// builder's does, so the format is in the key, and every older cache rebuilds instead of reading
+// as "none of those".
+const CACHE_FORMAT = 3;
 
 const statOf = p => { try { const s = fs.statSync(p); return { mtimeMs: s.mtimeMs, size: s.size }; } catch { return null; } };
 
@@ -290,8 +336,11 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
 
   let extracted = 0, dirty = !cacheValid;
   const perFile = {};
-  const NONE = { edges: [], externals: [], unresolved: 0, unresolvedTypes: 0 };
-  const entry = got => ({ edges: got.edges || [], externals: got.externals || [], unresolved: got.unresolved || 0, unresolvedTypes: got.unresolvedTypes || 0 });
+  const NONE = { edges: [], externals: [], unresolved: 0, unresolvedTypes: 0, globals: [] };
+  // `globals` stays absent when an extractor does not read them (a named extractor), so the graph
+  // can say it could not look rather than "no file reaches a global" (#801).
+  const entry = got => ({ edges: got.edges || [], externals: got.externals || [], unresolved: got.unresolved || 0, unresolvedTypes: got.unresolvedTypes || 0,
+    ...(Array.isArray(got.globals) ? { globals: got.globals } : {}) });
   for (const rel of files) {
     if (proposed && rel === proposed.rel) continue;
     // Decided here, not left to each extractor: a file that is not a script (a JSON module) has no
@@ -362,7 +411,14 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
     ],
   })) };
   const graph = R.loadGraph(cruise, design);
+  // Global accesses per module (#801), beside the graph the analyser's shape cannot carry. Read only
+  // when every module's record has them; otherwise `null`, which the owner rule reports as "could
+  // not look", never as "nobody reaches a global".
+  const records = Object.entries(perFile).filter(([source]) => isModule(source));
+  graph.globalAccess = records.every(([, f]) => Array.isArray(f.globals))
+    ? new Map(records.filter(([, f]) => f.globals.length).map(([source, f]) => [source, new Set(f.globals)]))
+    : null;
   return { graph, stats: { files: files.length, extracted, cacheValid, isNew: !!isNew, extractor: extractor.id } };
 }
 
-module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph };
+module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph, globalAccessesOf, GLOBAL_OBJECTS };

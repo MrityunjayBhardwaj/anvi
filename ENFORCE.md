@@ -1539,6 +1539,18 @@ loosened until it stops firing guards nothing.
   another component is an `entrance` finding keyed `module -> module`, re-exports included, so an
   exception is one file and one import. Type-only imports count only when the design counts them,
   as for divergences. All of it is read off the import graph, so it costs the hook nothing new.
+- **A library read through a global (#801, ruled 2026-12-04 on #741).** A library row may name
+  `globals: ["soundMap"]`, the names its owner publishes the library's objects under on the global
+  object. An access to one of them on `globalThis`, `window` or `self` from outside the owner (through
+  casts, `!`, `satisfies`, a string key, or a variable holding the global object) is an `owner` finding
+  keyed `module -> row`, like an import, so a file that does both is one finding. It is read from the
+  source by `hooks/structure-graph.js` (`globalAccessesOf`), the one predicate the ownership index
+  also calls. A bare name with no object (`soundMap`) is not seen. A graph that could not read global
+  accesses (one from the analyser's output, `--graph`) prints them NOT READ, never "nobody reads them".
+  `globals` is in the design id, so naming one needs a new baseline. The ownership index checks the
+  rows on every run: it traces each global an owner writes back to the library it publishes, and prints
+  NOT ON THE ROW for one the row does not list. A read of a row's global is also a direct touch
+  (`lib:<row>`) in its signatures and ledger facts, so the live test's out-of-home counts it.
 - **Who may call a door and read a field (#696).** A `door` row names `symbols`
   (`<file>#<Name>`, `<file>#<Class>.<member>`, `<file>#<Class>.*`, `<package>#<Interface>.<method>`;
   with none, the row's own id), and is touched by REFERENCE: the project's TypeScript resolves each
