@@ -1598,7 +1598,9 @@ loosened until it stops firing guards nothing.
   distance scale. Every run prints a `same member files` line naming each job counted with
   another, or "none".
   `--leave-one-out` holds out each ruled job and reports recovery k of n against the project's
-  ruled floor ("underpowered, k of n" below its minimum job count); `--blend` checks that a task
+  ruled floor ("underpowered, k of n" below its minimum job count). A job's twins (jobs of the
+  same home over exactly the same member files) are held out with it, so it is never placed
+  against its own copy, and each row names them (#814, owner's ruling 2026-12-18); `--blend` checks that a task
   blended from two nearest owners is answered with a split. A plan-time reading: nothing is
   refused on it.
   **The hold (#795, owner's ruling 2026-12-10).** Below the leave-one-out floor nothing downstream

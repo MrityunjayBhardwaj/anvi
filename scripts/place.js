@@ -50,13 +50,16 @@
 // LEAVE-ONE-OUT (test 13). Each ruled job held out: the prototypes rebuilt from the other ruled
 // jobs, the job placed from its own signature, recovered when the outcome is HOME on its ruled
 // home. The acceptance counts RULED prototypes only; the same run with seeds is printed beside it,
-// labelled, never as the acceptance. A job whose home has no other ruled job cannot be recovered
+// labelled, never as the acceptance. A job whose home has no other ruled job (twins aside) cannot be recovered
 // from ruled code by construction; it stays in the denominator and is counted apart. Judged
 // against `placement.leaveOneOut.minRate` only with at least `placement.leaveOneOut.minJobs`
 // ruled jobs; below that it prints "underpowered, k of n". Member files are derived per job
 // (signature-vectors.js jobMembers), so a file two jobs share stays in the other job's prototype
 // when one is held out: the hold-out is per job, not per file, and a shared file is counted once
-// for each job it serves.
+// for each job it serves. The one exception is a TWIN (#814, ruled 2026-12-18): a job of the same
+// home with exactly the same member files has the held-out job's vector, so leaving it in would
+// place the job against itself. Holding out a job holds out its twins with it, and each row names
+// them; a job that merely overlaps is not a twin and stays in.
 //
 // SPREAD (the paper's equation 7, read for a placer that recomputes instead of training). An
 // owner's spread under a view is the mean cosine distance of its ruled jobs from its prototype,
@@ -104,10 +107,11 @@ function placeOpts(settings) {
 }
 
 // The owners a task can be placed in, each with a prototype per view (null where it has none).
-// `exclude`: a ruled job id held out. `seeds`: seed owners with no ruled job from ledger rows.
+// `exclude`: a ruled job id, or a list of them, held out. `seeds`: seed owners with no ruled job from ledger rows.
 function ownersOf(sig, design, { exclude = null, seeds = true } = {}) {
   const all = SV.jobsOf(design);
-  const ruled = all.ruled.filter(j => j.id !== exclude);
+  const out_ = new Set(exclude === null ? [] : [].concat(exclude));
+  const ruled = all.ruled.filter(j => !out_.has(j.id));
   const jv = SV.jobVectors(sig, { ...all, ruled });
   const rows = isObj(design && design.resources) ? design.resources : {};
   // A seeded owner's ways in are its entry rows; an owner-only door is no way in for a split (#763).
@@ -264,10 +268,13 @@ function leaveOneOut(sig, design, opts) {
   for (const id of ruledIds) {
     const own = full.perJob.find(j => j.id === id);
     if (!own) { rows.push({ id, built: false, why: full.missingWhy[id] }); continue; }
-    const r = { id, home: own.home, built: true };
+    // Twins: same home, exactly the same member files (#814) — held out together.
+    const memberKey = own.files.join('\n');
+    const twins = full.perJob.filter(j => j.id !== id && j.home === own.home && j.files.join('\n') === memberKey).map(j => j.id).sort();
+    const r = { id, home: own.home, built: true, twins };
     const weighted = opts.beta !== null && opts.beta !== undefined;
     for (const [key, seeds, o] of [['ruled', false, opts], ['seeded', true, opts], ...(weighted ? [['raw', false, { ...opts, beta: null }]] : [])]) {
-      const ow = ownersOf(sig, design, { exclude: id, seeds });
+      const ow = ownersOf(sig, design, { exclude: [id, ...twins], seeds });
       const p = place(own.vec, ow.owners, o);
       const homeProto = ow.owners.find(x => x.owner === own.home);
       r[key] = { outcome: p.outcome, placed: p.home || (p.split ? p.split.map(s => s.owner).join('+') : null),
@@ -281,7 +288,8 @@ function leaveOneOut(sig, design, opts) {
   // kRaw: the same run with every distance raw — printed beside the acceptance when β is ruled,
   // so whether spread weighting helps is read from recovery, not assumed.
   const weighted = opts.beta !== null && opts.beta !== undefined;
-  return { rows, n, k: k('ruled'), kSeeded: k('seeded'), kRaw: weighted ? k('raw') : null, sole, unbuilt: rows.filter(r => !r.built).length };
+  return { rows, n, k: k('ruled'), kSeeded: k('seeded'), kRaw: weighted ? k('raw') : null, sole, unbuilt: rows.filter(r => !r.built).length,
+    withTwins: rows.filter(r => r.built && r.twins.length).length };
 }
 
 // Where a placed task's files sit against the home it was placed in (#796, ruled 2026-12-09).
