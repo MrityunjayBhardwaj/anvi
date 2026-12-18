@@ -1059,7 +1059,77 @@ function planBaseline(results, previous, { allowGrowth = false } = {}) {
   return { baseline: { rules }, grown, refused, carried };
 }
 
+// ── who owes each grandfathered entry, and by when (#792) ───────────────────────────────
+// The ratchet only goes down if someone is answerable for what it carries: without an owner and
+// a date, "only down" is satisfied by never touching the file. So the baseline records, beside its
+// rule sections, an owner and a due date per grandfathered key. The rule sections stay plain key
+// lists — every reader of the baseline reads those — and this record sits apart, under "owed"
+// (not "grandfathered", the name of a key-list shape older than "rules"). The owner defaults to the component of the importing file (the left side of
+// every key); the date is the owner's to set and is NOT invented: an entry has none until a person
+// writes one, or asks for a window with --due-days. A record a person edited is carried over as
+// they left it; only entries with no date take the window, and a date is never moved.
+const DAY_MS = 86400000;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Keys are written relative to the graph's root by the import rules and to the package by the
+// symbol rules; the design names files relative to its own root. Each frame is tried in turn.
+function keyOwner(design, root) {
+  const designRoot = design && design.root ? String(design.root).replace(/\/+$/, '') + '/' : '';
+  // A frame applies only to a key under its root: componentOf cuts the root's length off blindly.
+  const frames = [...new Set([root || '', designRoot, ''])].map(r => [r, componentOf(design, r)]);
+  return key => {
+    const from = String(key).split(' -> ')[0];
+    for (const [r, of] of frames) { if (!from.startsWith(r)) continue; const c = of(from); if (c) return c; }
+    return null;
+  };
+}
+
+function recordGrandfathered(rules, previous, { ownerOf, dueDays = null, now = Date.now() } = {}) {
+  const before = previous && isObject(previous.owed) ? previous.owed : {};
+  const window = Number.isInteger(dueDays) && dueDays > 0 ? new Date(now + dueDays * DAY_MS).toISOString().slice(0, 10) : null;
+  const out = {};
+  let dated = 0;
+  for (const [rule, keys] of Object.entries(rules)) {
+    const was = isObject(before[rule]) ? before[rule] : {};
+    out[rule] = {};
+    for (const key of keys) {
+      const p = isObject(was[key]) ? was[key] : {};
+      const owner = typeof p.owner === 'string' && p.owner ? p.owner : (ownerOf ? ownerOf(key) : null);
+      let due = typeof p.due === 'string' ? p.due : null;
+      if (due === null && window) { due = window; dated++; }
+      out[rule][key] = { owner, due };
+    }
+  }
+  return { owed: out, dated, window };
+}
+
+// Said on every run, zero included, so silence never reads as "nothing overdue". An entry is past
+// due when its date is before today and the baseline still holds it unfixed; a fixed one is not
+// owed any more (the FIXED list asks for it to be locked in). A date that is not YYYY-MM-DD is
+// counted apart — never read as undated, never as within its date.
+function dueReport(baseline, ledger, today = new Date().toISOString().slice(0, 10)) {
+  const rules = (baseline && isObject(baseline.rules)) ? baseline.rules : {};
+  const keys = RULES.flatMap(rule => (Array.isArray(rules[rule]) ? rules[rule] : []).map(key => ({ rule, key })));
+  if (!baseline) return null;
+  if (!isObject(baseline.owed)) return { recorded: false, total: keys.length };
+  const fixed = new Set(RULES.flatMap(rule => ((ledger && ledger[rule] && ledger[rule].fixed) || []).map(k => `${rule}\n${k}`)));
+  const r = { recorded: true, total: keys.length, pastDue: [], within: 0, undated: 0, badDate: [], noOwner: 0, fixedPastDue: 0 };
+  for (const { rule, key } of keys) {
+    const rec = isObject(baseline.owed[rule]) && isObject(baseline.owed[rule][key]) ? baseline.owed[rule][key] : {};
+    if (!(typeof rec.owner === 'string' && rec.owner)) r.noOwner++;
+    if (rec.due === undefined || rec.due === null) { r.undated++; continue; }
+    if (typeof rec.due !== 'string' || !DATE.test(rec.due)) { r.badDate.push({ rule, key, due: rec.due }); continue; }
+    if (rec.due >= today) { r.within++; continue; }
+    if (fixed.has(`${rule}\n${key}`)) { r.fixedPastDue++; continue; }
+    // A rule that could not look this run cannot say the entry is still there — only that the
+    // baseline still holds it past its date. Listed either way, and said which.
+    r.pastDue.push({ rule, key, owner: rec.owner || null, due: rec.due, unseen: !!(ledger && ledger[rule] && ledger[rule].notMeasured) });
+  }
+  return r;
+}
+
 module.exports = {
+  keyOwner, recordGrandfathered, dueReport,
   RULES, RETIRED, retiredSections, edgeKey, shellWord, baselineCommand, countsTypeOnly, designId, designProblem, designCheck, designVersions, DESIGN_OWED_AT, loadGraph, notMeasured, onCycle,
   KINDS, REACHES, INSTRUMENTS, JOB_REASONS, gatekeeperOf, blastRadius, packageOf, TO_MEASURE, hotPathsProblem, hotPathsId, hotPathsTouched,
   componentOf, divergences, byPair, allowedFrom, cycleEdges, touchersByPackage, homesOf, owners, SINCE, judge, ratchet, planBaseline,

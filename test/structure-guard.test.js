@@ -351,14 +351,15 @@ console.log('\nTHE COMMAND — exit status and what it prints:');
   // The case that reddens if the check refuses everything: each known flag still parses. Derived
   // from the command's own FLAGS set, so a flag added later without a case here is caught.
   const FLAGS = [...fs.readFileSync(GUARD, 'utf8').match(/const FLAGS = new Set\(\[([^\]]*)\]\)/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-  const known = run('--design', d, '--graph', clean, '--baseline', base, '--write-baseline', path.join(DIR, 'known.json'), '--allow-growth');
+  const known = run('--design', d, '--graph', clean, '--baseline', base, '--write-baseline', path.join(DIR, 'known.json'), '--allow-growth', '--due-days', '30');
   // --ref is the ninth: it needs a git checkout, so its parsing is witnessed in "A BASELINE IS
   // WRITTEN FROM THE DEFAULT BRANCH" below, where it measures a ref the working tree is not on.
   // --allow-check-edit is the tenth: it judges nothing and takes only --package, so it is
   // witnessed where its marker is read, in test/structure-shadow.test.js ("A GO").
   // --proposed is the eleventh: it only reports and refuses --write-baseline beside it, so it is
-  // witnessed in "A PROPOSED DESIGN" below.
-  ok(FLAGS.length === 11 && known.status === 0 && !/NOT MEASURED/.test(known.stdout),
+  // witnessed in "A PROPOSED DESIGN" below. --due-days (the twelfth) rides on the write above, and
+  // what it writes is witnessed in test/structure-baseline-owed.test.js.
+  ok(FLAGS.length === 12 && known.status === 0 && !/NOT MEASURED/.test(known.stdout),
      `the ${FLAGS.length} known flags all still parse — the check refuses the unknown, not everything (got ${known.status})`);
 
   const out = path.join(DIR, 'written.json');
