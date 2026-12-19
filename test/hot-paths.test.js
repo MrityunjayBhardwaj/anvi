@@ -254,6 +254,17 @@ console.log('\nWRONG FIRES — recorded by a reader, counted beside fires:');
   ok(/fired 0 · recorded wrong 0/.test(other.out), 'another package\'s counts are not this one\'s');
   const missing = run(['wrong-fire', '--package', PKG, '--from', HOT.from, '--to', HOT.to, '--state-dir', STATE]);
   ok(missing.code === 2 && /missing --reason/.test(missing.out), 'a wrong fire with no reason is refused with usage');
+  // The guard's duplicate-definition notice (#794): the same command, its own log.
+  const hotBefore = fires().length;
+  const d = run(['wrong-fire', '--kind', 'duplicate', '--package', PKG, '--file', 'src/mid/panel.ts', '--name', 'noteToMidi', '--reason', 'a different noteToMidi', '--state-dir', STATE]);
+  const dupLog = path.join(STATE, 'duplicate-notices.jsonl');
+  const dupRows = fs.existsSync(dupLog) ? fs.readFileSync(dupLog, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+  ok(d.code === 0 && dupRows.length === 1 && dupRows[0].kind === 'wrong' && dupRows[0].name === 'noteToMidi' && dupRows[0].file === 'src/mid/panel.ts' && fires().length === hotBefore,
+     `a wrong duplicate notice is recorded in the duplicate log, not the hot-path one (${d.out.trim()})`);
+  const dm = run(['wrong-fire', '--kind', 'duplicate', '--package', PKG, '--file', 'src/mid/panel.ts', '--reason', 'x', '--state-dir', STATE]);
+  ok(dm.code === 2 && /missing --name/.test(dm.out), 'a duplicate wrong fire with no name is refused with usage');
+  const bad = run(['wrong-fire', '--kind', 'cold', '--package', PKG, '--state-dir', STATE]);
+  ok(bad.code === 2 && /--kind hot-path\|duplicate/.test(bad.out), 'an unknown kind is refused with usage');
 }
 
 console.log('\nTHE PROPOSAL — the import edges on one hot function\'s call path, by the type checker:');

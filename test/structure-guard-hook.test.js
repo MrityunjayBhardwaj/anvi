@@ -57,7 +57,10 @@ module.exports = { create: (pkgDir, entry) => entry.broken === 'unmeasured' ? { 
       if (!t) { unresolved++; continue; }
       found.set(t, m[1] === 'export' && (found.get(t) !== false));
     }
-    return { edges: [...found], unresolved };
+    // Top-level definitions (#794), by line: \`function x(\` and \`const x = (\` at column 0.
+    // A registry entry with \`noDefines\` reads none, as a named extractor that does not read them.
+    const defines = [...new Set([...content.matchAll(/^(?:export\\s+)?(?:function\\s+(\\w+)\\s*\\(|const\\s+(\\w+)\\s*=\\s*\\()/gm)].map(m => m[1] || m[2]))].sort();
+    return { edges: [...found], unresolved, ...(entry.noDefines ? {} : { defines }) };
   },
 }) };
 `);
@@ -824,6 +827,44 @@ module.exports = { create: pkgDir => ({ id: 'owner-lines@1', configFiles: [],
     ok(!hc.includes(`--write-baseline '${path.join(real, 'packages', 'abc', 'baseline.json')}'`) && /promote/.test(hc),
        `the hook's printed remedy for a locked baseline writes a proposal, not the lock's file (lock ${real})`);
   } else ok(false, 'no lock directory is defined on this platform, so the hook case could not be checked');
+}
+
+console.log('\nDUPLICATE DEFINITIONS — a name another component already defines is told, never refused (#794):');
+{
+  register();
+  put('src/low/midi.ts', 'export function noteToMidi(n) { return 1 }\n');
+  put('src/mid/panel.ts', 'export const p = 1;\n');
+  const addCopy = s => edit('src/mid/panel.ts', 'export const p = 1;\n', 'export const p = 1;\nexport function noteToMidi(n) { return 2 }\n', s);
+  const first = hook(addCopy('sess-dup'));
+  ok(first.exit === 0 && !first.denied && /DUPLICATE \(a notice, not a refusal\) — pkg: this edit defines noteToMidi in src\/mid\/panel\.ts \(mid\), and it already has a home: src\/low\/midi\.ts \(low\)/.test(first.context),
+     `a copied function is allowed and SAID, naming its home (exit ${first.exit}): ${first.context.split('\n').find(l => /DUPLICATE/.test(l)) || first.stdout}`);
+  ok(/wrong-fire --kind duplicate --package \S+ --file src\/mid\/panel\.ts --name noteToMidi/.test(first.context), 'and says how to record the notice as wrong for the edit');
+  const again = hook(addCopy('sess-dup'));
+  ok(again.exit === 0 && again.stdout === '', 'once per session per file and name — the same edit again is silent');
+  const log = path.join(STATE, 'duplicate-notices.jsonl');
+  const rows = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+  ok(rows.length === 1 && rows[0].kind === 'fired' && rows[0].name === 'noteToMidi' && rows[0].file === 'src/mid/panel.ts' && rows[0].session === 'sess-dup',
+     `each notice actually told is recorded as a fire, a silent repeat is not (${rows.length} row${rows.length === 1 ? '' : 's'})`);
+  // Must-not: a copy inside the same component; a definition the file already had.
+  put('src/low/other.ts', 'export const o = 1;\n');
+  const sameComp = hook(edit('src/low/other.ts', 'export const o = 1;\n', 'export const o = 1;\nexport function noteToMidi(n) { return 3 }\n', 'sess-dup2'));
+  ok(sameComp.exit === 0 && sameComp.stdout === '', 'must-not: a copy inside one component is silent');
+  put('src/mid/keeps.ts', 'export function noteToMidi(n) { return 4 }\n');
+  const kept = hook(edit('src/mid/keeps.ts', 'return 4', 'return 5', 'sess-dup3'));
+  ok(kept.exit === 0 && kept.stdout === '', 'must-not: editing a file that already defined the name says nothing new');
+  // A refused edit is the one answer: no duplicate notice rides on it.
+  put('src/low/up.ts', 'export const u = 1;\n');
+  const refused = hook(edit('src/low/up.ts', 'export const u = 1;\n', "import { t } from '../top/t';\nexport const u = 1;\nexport function noteToMidi(n) { return 6 }\n", 'sess-dup4'));
+  ok(refused.exit === 2 && refused.denied && !/DUPLICATE/.test(refused.reason + refused.context), `a refused edit carries no duplicate notice (exit ${refused.exit})`);
+  // Could not look: an extractor that reads no definitions is NOT MEASURED, once per session.
+  register({ noDefines: true });
+  const blind = hook(edit('src/mid/panel.ts', 'export const p = 1;\n', 'export const p = 2;\n', 'sess-nodef'));
+  ok(blind.exit === 0 && /NOT MEASURED in pkg — duplicate definitions: the graph carries no top-level definitions/.test(blind.context),
+     `an extractor that reads no definitions is said as NOT MEASURED, never as "no copy" (${blind.context.slice(0, 120)})`);
+  const blind2 = hook(edit('src/mid/panel.ts', 'export const p = 1;\n', 'export const p = 3;\n', 'sess-nodef'));
+  ok(blind2.exit === 0 && blind2.stdout === '', 'and said once per session');
+  register();
+  for (const f of ['src/low/midi.ts', 'src/mid/panel.ts', 'src/low/other.ts', 'src/mid/keeps.ts', 'src/low/up.ts']) fs.rmSync(path.join(PKG, f), { force: true });
 }
 
 try { fs.rmSync(DIR, { recursive: true, force: true }); } catch { /* best effort */ }

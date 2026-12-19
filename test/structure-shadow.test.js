@@ -56,7 +56,9 @@ module.exports = { create: (pkgDir) => ({ id: 'lines@1', configFiles: [],
       const t = path.posix.join(path.posix.dirname(rel), m[1]) + '.ts';
       if (fs.existsSync(path.join(pkgDir, t))) found.set(t, false); else unresolved++;
     }
-    return { edges: [...found], unresolved };
+    // Top-level definitions by line (#794), so "could not look for a copy" is not said on every edit.
+    const defines = [...new Set([...content.matchAll(/^(?:export\\s+)?function\\s+(\\w+)\\s*\\(/gm)].map(m => m[1]))].sort();
+    return { edges: [...found], unresolved, defines };
   } }) };
 `);
 const DESIGN = path.join(DIR, 'design.json');

@@ -538,6 +538,32 @@ function hotPathsTouched(design, graph, rel) {
   return rows.filter(h => isObject(h) && h.from === rel && out.has(h.to) && !typeOnly.has(edgeKey(h.from, h.to)));
 }
 
+// DUPLICATE DEFINITIONS (#794, owner's ruling 2026-12-18). The refusal judges touches of owned
+// resources; a copied function or a private registry imports nothing owned, so no rule fires on
+// it. What an edit is TOLD instead, never refused: each top-level name the edit ADDS to `rel`
+// (defined in the proposed version and not on disk) that a module of ANOTHER component already
+// defines, with those homes. A copy inside one component is not an ownership question and is not
+// said. `{ notMeasured }` when the graph carries no definitions (a named extractor, an old cache),
+// so "could not look" never reads as "no copy". A file whose disk version could not be read counts
+// every name it defines as added: the notice errs toward speaking.
+function duplicateDefinitions(graph, design, rel) {
+  if (!graph || !(graph.definitions instanceof Map)) return { notMeasured: 'the graph carries no top-level definitions (an extractor that does not read them)' };
+  const mine = graph.definitions.get(rel);
+  if (!mine || !mine.size) return { added: [], dups: [] };
+  const before = graph.definedBefore instanceof Set ? graph.definedBefore : new Set();
+  const added = [...mine].filter(n => !before.has(n)).sort();
+  if (!added.length) return { added, dups: [] };
+  const of = componentOf(design, design && design.root ? stripSlash(String(design.root)) + '/' : '');
+  const here = of(rel);
+  const dups = [];
+  for (const name of added) {
+    const homes = [...graph.definitions].filter(([m, names]) => m !== rel && names.has(name) && of(m) !== undefined && of(m) !== here)
+      .map(([m]) => ({ file: m, component: of(m) })).sort((a, b) => a.file < b.file ? -1 : 1);
+    if (homes.length) dups.push({ name, component: here === undefined ? null : here, homes });
+  }
+  return { added, dups };
+}
+
 // Who refuses a touch of this row, and with what predicate: the lookup in the design (§5.2).
 // `by` is the gatekeeper ('static-guard', the row's own control, or 'none'); `unverified` is set
 // when nothing can confirm the owner is the only toucher, which the report prints as UNVERIFIED.
@@ -1131,7 +1157,7 @@ function dueReport(baseline, ledger, today = new Date().toISOString().slice(0, 1
 module.exports = {
   keyOwner, recordGrandfathered, dueReport,
   RULES, RETIRED, retiredSections, edgeKey, shellWord, baselineCommand, countsTypeOnly, designId, designProblem, designCheck, designVersions, DESIGN_OWED_AT, loadGraph, notMeasured, onCycle,
-  KINDS, REACHES, INSTRUMENTS, JOB_REASONS, gatekeeperOf, blastRadius, packageOf, TO_MEASURE, hotPathsProblem, hotPathsId, hotPathsTouched,
+  KINDS, REACHES, INSTRUMENTS, JOB_REASONS, gatekeeperOf, blastRadius, packageOf, TO_MEASURE, hotPathsProblem, hotPathsId, hotPathsTouched, duplicateDefinitions,
   componentOf, divergences, byPair, allowedFrom, cycleEdges, touchersByPackage, homesOf, owners, SINCE, judge, ratchet, planBaseline,
   isRuled, rowFor, frameworksOf, frameworkLabel, touchAllowed, whereOwned, entrances, SYMBOL, isPackageOrigin,
 };
