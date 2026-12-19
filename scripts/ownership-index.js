@@ -42,6 +42,11 @@
 //     [--state <file>#<name>]...               writers of a module-level state
 //     [--define <name>]...                     where a function of that name is defined
 //     [--callers <file>]...                    callers of every export of that file
+//     [--owners <component>]                   the ownership map of one area (#650): who writes each state it
+//                                              declares and each state elsewhere it writes, who wraps each
+//                                              library it uses, who calls each syntax row it owns or calls;
+//                                              the ledger's owner beside each, a SECOND HOME wherever two
+//                                              components hold one, and what could not be told beside each
 //     [--findings]                             every state written from two or more components, and every
 //                                              top-level function name defined in two or more (duplication)
 //     [--refresh <file>]                       rebuild once reusing the program, and time it
@@ -95,7 +100,7 @@ const PL = require('./place.js');
 const MUTATORS = new Set(['set', 'delete', 'add', 'clear', 'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 const CONTAINERS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Array']);
 const REPEATABLE = new Set(['load', 'state', 'define', 'callers', 'signatures', 'syntax', 'task-resources', 'task-files']);
-const FLAGS = new Set(['design', 'package', 'typescript', 'load', 'state', 'define', 'callers', 'findings', 'refresh', 'json', 'signatures', 'placement-reading', 'project', 'settings', 'syntax',
+const FLAGS = new Set(['design', 'package', 'typescript', 'load', 'state', 'define', 'callers', 'findings', 'refresh', 'json', 'signatures', 'placement-reading', 'project', 'settings', 'syntax', 'owners',
   'task', 'task-resources', 'task-files', 'leave-one-out', 'blend']);
 const BOOLEAN = new Set(['findings', 'placement-reading', 'leave-one-out', 'blend']);
 
@@ -681,6 +686,82 @@ function ledgerFacts(ix, { syntax = [], define = [], design = null } = {}) {
     globals: globalsCheck(ix, design) };
 }
 
+// THE OWNERSHIP MAP OF ONE AREA (#650). Read from the index (the project's own type checker) beside
+// the design's ledger rows; it rules nothing. Three kinds of resource, each answered by symbol:
+//   state      every module state the area's files declare, with its writers by component; and every
+//              state declared elsewhere that the area writes (the area is then a second writer)
+//   libraries  every package the area's code reaches a member of, or binds: the area's symbols that
+//              use it, every component that does, and the ledger row's owner
+//   syntax     every ledger syntax row (<pkg>#<member>) the area owns or calls, with call sites by component
+// SECOND HOME: two or more components holding one resource (writing one state, reaching one library,
+// calling one parser), or a component other than the ledger's owner holding it. A state's declaring
+// component holds it as well as its writers, so a state written only from elsewhere is two homes. A framework is not
+// owned (gatekeeperOf), and neither is a runtime's built-in module (fs, path): each is listed and never
+// a second home; code in no component ("(unmapped)")
+// is listed and is no home, as for a duplicate definition (#794). COULD NOT TELL beside every answer:
+// escapes of a state; escapes and unbound dynamic imports of a package; for syntax, those and calls of
+// the member on an untraced `any`. Zero writers or zero homes over a non-zero could-not-tell count is
+// never "none".
+function ownersOf(ix, design, area) {
+  const rows = design && design.resources && typeof design.resources === 'object' ? design.resources : {};
+  const comps = xs => [...new Set(xs)].sort();
+  const UNMAPPED = '(unmapped)';
+  const twoHomes = (holders, owner) => { const h = [...new Set(holders)].filter(c => c !== UNMAPPED); return h.length >= 2 || (owner !== null && h.some(c => c !== owner)); };
+  const compAt = site => ix.compOfRel(String(site).slice(0, String(site).lastIndexOf(':')));
+  const stateRow = st => { const r = rows[`${st.file}#${st.name}`]; return r && r.kind !== 'framework' ? r : null; };
+  const stateAnswer = st => {
+    const writers = {};
+    for (const w of st.writes) (writers[w.component] = writers[w.component] || new Set()).add(w.fn);
+    const by = Object.fromEntries(Object.keys(writers).sort().map(c => [c, [...writers[c]].sort()]));
+    const row = stateRow(st);
+    const owner = row ? row.owner || null : null;
+    // The component that declares a state holds it too: written only from elsewhere is still two homes.
+    const secondHome = twoHomes([st.component, ...Object.keys(by)], owner);
+    return { id: `${st.file}#${st.name}`, kind: st.kind, declaredIn: st.component, writers: by, ledgerOwner: owner, ledgerRow: !!row,
+      secondHome, couldNotTell: st.escapes.length, reads: st.reads };
+  };
+  const declared = ix.states.filter(st => st.component === area).map(stateAnswer).sort((a, b) => a.id < b.id ? -1 : 1);
+  const writesElsewhere = ix.states.filter(st => st.component !== area && st.writes.some(w => w.component === area))
+    .map(stateAnswer).sort((a, b) => a.id < b.id ? -1 : 1);
+
+  const pkgs = comps([...ix.uses.filter(u => u.component === area).map(u => u.pkg),
+    ...[...ix.bindings.values()].filter(b => b.component === area).map(b => b.pkg)]);
+  const libraries = pkgs.map(pkg => {
+    const uses = ix.uses.filter(u => u.pkg === pkg);
+    const mine = {};
+    for (const u of uses.filter(u => u.component === area)) (mine[`${u.file}#${u.fn}`] = mine[`${u.file}#${u.fn}`] || new Set()).add(u.member);
+    const reachedBy = comps(uses.map(u => u.component));
+    const boundBy = comps([...ix.bindings.values()].filter(b => b.pkg === pkg).map(b => b.component));
+    const hit = R.rowFor(rows, pkg);
+    const framework = !!(hit && hit.row.kind === 'framework');
+    const platform = require('module').isBuiltin(pkg);
+    const owner = hit && !framework ? hit.row.owner || null : null;
+    const holders = comps([...reachedBy, ...boundBy]);
+    return { pkg, row: hit ? hit.id : null, framework, platform, ledgerOwner: owner,
+      symbols: Object.fromEntries(Object.keys(mine).sort().map(k => [k, [...mine[k]].sort()])), reachedBy, boundBy,
+      secondHome: !framework && !platform && twoHomes(holders, owner),
+      couldNotTell: ix.escapes.filter(e => e.pkg === pkg).length + ix.unbound.filter(e => e.pkg === pkg).length,
+      couldNotTellHere: ix.escapes.filter(e => e.pkg === pkg && compAt(e.site) === area).length + ix.unbound.filter(e => e.pkg === pkg && compAt(e.site) === area).length };
+  });
+
+  const syntax = Object.entries(rows).filter(([id, r]) => r && r.kind === 'syntax' && /^[^#]+#[^#]+$/.test(id)).map(([id, r]) => {
+    const [pkg, member] = id.split('#');
+    const hits = ix.uses.filter(u => u.pkg === pkg && u.member === member);
+    const sites = {};
+    for (const h of hits) (sites[h.component] = sites[h.component] || []).push(`${h.site} in ${h.fn}`);
+    const owner = r.owner || null;
+    const callers = Object.keys(sites).sort();
+    const anyCalls = ix.anyCallsOf(new Set([member]));
+    return { id, ledgerOwner: owner, sites: Object.fromEntries(callers.map(c => [c, sites[c]])),
+      secondHome: twoHomes(callers, owner),
+      couldNotTell: ix.escapes.filter(e => e.pkg === pkg).length + ix.unbound.filter(e => e.pkg === pkg).length + anyCalls.length };
+  }).filter(x => x.ledgerOwner === area || x.sites[area]).sort((a, b) => a.id < b.id ? -1 : 1);
+  const unlabelledSyntax = Object.entries(rows).filter(([id, r]) => r && r.kind === 'syntax' && !/^[^#]+#[^#]+$/.test(id) && r.owner === area).map(([id]) => id).sort();
+
+  const files = ix.files.filter(sf => ix.compOf(sf) === area).length;
+  return { area, files, declared, writesElsewhere, libraries, syntax, unlabelledSyntax, computedLoads: ix.computedLoads.length };
+}
+
 // THE GLOBALS CHECK (#801): every global an owner publishes from its own row's library must be on
 // that row, or a read of it elsewhere is no touch at all. Each write is classed: `onRow` (named by
 // the row of the library it publishes), `notOnRow` (an owner publishing its row's library under a
@@ -801,6 +882,8 @@ function main(argv) {
   try { design = JSON.parse(fs.readFileSync(args.design, 'utf8')); } catch (e) { return stop(`cannot read the design ${args.design}: ${e.message}`); }
   const problem = R.designProblem(design);
   if (problem) return stop(`the design cannot be judged against: ${problem}`);
+  if (args.owners !== undefined && !Object.prototype.hasOwnProperty.call(design.components || {}, args.owners))
+    return stop(`--owners names ${JSON.stringify(args.owners)}, which is not a component of the design (${Object.keys(design.components || {}).sort().join(', ')})`);
   if (design.scratch !== undefined) {
     if (typeof design.scratch !== 'string' || !design.scratch.trim()) return stop('the design\'s "scratch" must say why its rows are not rulings');
     mark = 'SCRATCH — not a ruling · ';
@@ -958,6 +1041,46 @@ function main(argv) {
     print(`  could not tell: ${blind} (escapes and unbound imports of ${pkg}, and calls of .${member} on an untraced \`any\`)`);
   }
 
+  if (args.owners !== undefined) {
+    const area = args.owners;
+    const o = ownersOf(ix, design, area);
+    const sh = x => x.secondHome ? ' · SECOND HOME' : '';
+    const owner = x => x.ledgerOwner ? `ledger owner ${x.ledgerOwner}` : x.framework ? 'a framework (not owned)' : x.platform ? 'a built-in module of the runtime (not owned)' : (x.ledgerRow || x.row) ? 'ledger row with no owner' : 'no ledger row';
+    const ctl = n => n ? ` · could not tell ${n}` : '';
+    print('');
+    print(`OWNERS — ${area}: ${plural(o.files, 'file')} in the program · ${plural(o.declared.length, 'module state')} declared here · ${plural(o.writesElsewhere.length, 'state')} declared elsewhere written from here · ` +
+      `${plural(o.libraries.length, 'package')} reached or bound · ${plural(o.syntax.length, 'syntax row')} owned or called` +
+      (o.computedLoads ? ` — ${plural(o.computedLoads, 'module')} loaded by a computed path in the package, so every answer is AT LEAST` : ''));
+    const n2 = xs => xs.filter(x => x.secondHome).length;
+    print(`  second homes: ${n2(o.declared)} of ${o.declared.length} states declared here · ${o.writesElsewhere.length} states elsewhere this area writes (each is one) · ` +
+      `${n2(o.libraries)} of ${o.libraries.length} packages · ${n2(o.syntax)} of ${o.syntax.length} syntax rows`);
+    print(`  STATE declared in ${area}: ${o.declared.length}`);
+    for (const x of o.declared) {
+      const w = Object.entries(x.writers);
+      print(`    ${x.id} (${x.kind}) — ${w.length ? `written by ${w.map(([c, fns]) => `${c}: ${fns.join(', ')}`).join(' · ')}` : x.couldNotTell ? 'no writer seen — COULD NOT LOOK (it escapes)' : 'never written'} · ${owner(x)}${sh(x)}${ctl(x.couldNotTell)}`);
+    }
+    print(`  STATE declared elsewhere that ${area} writes: ${o.writesElsewhere.length}`);
+    for (const x of o.writesElsewhere)
+      print(`    ${x.id} (${x.declaredIn}) — written by ${Object.entries(x.writers).map(([c, fns]) => `${c}: ${fns.join(', ')}`).join(' · ')} · ${owner(x)}${sh(x)}${ctl(x.couldNotTell)}`);
+    print(`  LIBRARIES ${area} reaches or binds: ${o.libraries.length}`);
+    for (const x of o.libraries) {
+      const syms = Object.entries(x.symbols);
+      print(`    ${x.pkg} — ${owner(x)} · reached by ${x.reachedBy.join(', ') || 'none'}${x.boundBy.some(c => !x.reachedBy.includes(c)) ? ` · bound (no member read traced) by ${x.boundBy.filter(c => !x.reachedBy.includes(c)).join(', ')}` : ''}${sh(x)}` +
+        (x.couldNotTell ? ` · could not tell ${x.couldNotTell} (${x.couldNotTellHere} in ${area})` : ''));
+      for (const [k, ms] of syms.slice(0, 8)) print(`      ${k}: ${ms.join(', ')}`);
+      if (syms.length > 8) print(`      … and ${syms.length - 8} more symbols (all in --json)`);
+      if (!syms.length) print(`      no member read by ${area} is traced: it binds the package only — COULD NOT LOOK at what it does with it`);
+    }
+    print(`  SYNTAX rows ${area} owns or calls: ${o.syntax.length}${o.unlabelledSyntax.length ? ` · and ${plural(o.unlabelledSyntax.length, 'owned row')} named by a label, not <pkg>#<member>, so no call can be matched: ${o.unlabelledSyntax.join(', ')}` : ''}`);
+    for (const x of o.syntax) {
+      print(`    ${x.id} — ${owner(x)}${sh(x)}${ctl(x.couldNotTell)}`);
+      const s = Object.entries(x.sites);
+      if (!s.length) print(`      no call seen${x.couldNotTell ? ' — COULD NOT LOOK' : ''}`);
+      for (const [c, xs] of s) print(`      ${c}: ${xs.slice(0, 5).join('; ')}${xs.length > 5 ? ` … and ${xs.length - 5} more` : ''}`);
+    }
+    json.owners = o;
+  }
+
   if (args.findings) {
     const multi = ix.states.map(s => ({ s, comps: [...new Set(s.writes.map(w => w.component))] })).filter(x => x.comps.length >= 2);
     print('');
@@ -1089,5 +1212,5 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { build, loadTypeScript, makeProgram, ledgerFacts, mappingId, main };
+module.exports = { build, loadTypeScript, makeProgram, ledgerFacts, ownersOf, mappingId, main };
 if (require.main === module) process.exit(main(process.argv.slice(2)));
