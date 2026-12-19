@@ -329,6 +329,51 @@ console.log('\nDISTINCT MEMBER SETS — jobs over the same files count once in p
      'must-not: with every set distinct the line says none, never silence');
 }
 
+console.log('\nLEAVE-ONE-OUT HOLDS OUT A TWIN WITH ITS JOB (#814, ruled 2026-12-18):');
+{
+  // D1 and D2 are twins (both resources touched by the same two files). D3 is a different job of
+  // D that OVERLAPS them (d2.ts also touches d3) but is not a twin. N is a second owner. Holding out
+  // D1 while D2 stays in leaves D1's own vector in D's prototype, so D1 reads near-zero from D.
+  const rows = { d1: lib(), d2: lib(), d3: lib(), n1: lib(), n2: lib() };
+  const sig = sigOf([F('d1.ts', 'D', { 'lib:d1': 1, 'lib:d2': 1 }), F('d2.ts', 'D', { 'lib:d1': 1, 'lib:d2': 2, 'lib:d3': 1 }),
+    F('d3.ts', 'D', { 'lib:d3': 2, 'lib:n1': 1 }), F('n1.ts', 'N', { 'lib:n1': 1 }), F('n2.ts', 'N', { 'lib:n2': 1 })]);
+  const design = { resources: rows, jobs: { D1: job('D', ['d1']), D2: job('D', ['d2']), D3: job('D', ['d3']), N1: job('N', ['n1']), N2: job('N', ['n2']) } };
+  const lo = PL.leaveOneOut(sig, design, OPTS);
+  const row = id => lo.rows.find(r => r.id === id);
+  ok(JSON.stringify(row('D1').twins) === '["D2"]' && JSON.stringify(row('D2').twins) === '["D1"]',
+     `each twin names the other (D1 ${JSON.stringify(row('D1').twins)}, D2 ${JSON.stringify(row('D2').twins)})`);
+  ok(['D3', 'N1', 'N2'].every(id => row(id).twins.length === 0),
+     `must-not: an overlapping job (D3 shares d2.ts) and the other owner's jobs have no twin — held out one at a time as before (${['D3', 'N1', 'N2'].map(id => `${id} ${JSON.stringify(row(id).twins)}`).join(', ')})`);
+  ok(lo.withTwins === 2, `the count of rows held out with a twin is reported: ${lo.withTwins} of ${lo.n}`);
+  // The distance printed for D1 is to D WITHOUT its twin: equal to D3's prototype alone, not the near-zero of the twin.
+  const dTo = (p, o) => { const v = p.views.find(w => w.view === 'resources'); const x = v && v.ds && v.ds.find(e => e.owner === o); return x ? x.d : null; };
+  const vecD1 = PL.ownersOf(sig, design).perJob.find(j => j.id === 'D1').vec;
+  const withTwin = dTo(PL.place(vecD1, PL.ownersOf(sig, design, { exclude: 'D1', seeds: false }).owners, OPTS), 'D');
+  const without = dTo(PL.place(vecD1, PL.ownersOf(sig, design, { exclude: ['D1', 'D2'], seeds: false }).owners, OPTS), 'D');
+  const printed = dTo(row('D1').ruled.place, 'D');
+  ok(withTwin !== null && without !== null && without - withTwin > 0.1 && Math.abs(printed - without) < 1e-12,
+     `D1 reads D without its twin: ${printed.toFixed(3)} (the twin left in would pull it to ${withTwin.toFixed(3)})`);
+  // D3 (no twin) is held out exactly as before: its row equals a single-id exclude.
+  const d3Single = dTo(PL.place(PL.ownersOf(sig, design).perJob.find(j => j.id === 'D3').vec, PL.ownersOf(sig, design, { exclude: 'D3', seeds: false }).owners, OPTS), 'D');
+  ok(Math.abs(dTo(row('D3').ruled.place, 'D') - d3Single) < 1e-12, `must-not: D3's row is unchanged from a one-job hold-out (${d3Single.toFixed(3)})`);
+
+  // Must-not: a job of ANOTHER home over the same files is no twin — the ruling holds a twin out
+  // of its own home's prototype; a different home ruling the same files is evidence, not a copy.
+  const rowsX = { ...rows, x1: lib() };
+  const sigX = sigOf([...sig.values()].map(f => f.file === 'd1.ts' || f.file === 'd2.ts' ? F(f.file, 'D', { ...Object.fromEntries(f.views.resources), 'lib:x1': 1 }) : f));
+  const loX = PL.leaveOneOut(sigX, { resources: rowsX, jobs: { ...design.jobs, X1: job('N', ['x1']) } }, OPTS);
+  const fx = PL.ownersOf(sigX, { resources: rowsX, jobs: { ...design.jobs, X1: job('N', ['x1']) } }).perJob;
+  ok(fx.find(j => j.id === 'X1').files.join() === fx.find(j => j.id === 'D1').files.join() && JSON.stringify(loX.rows.find(r => r.id === 'D1').twins) === '["D2"]' && loX.rows.find(r => r.id === 'X1').twins.length === 0,
+     `must-not: X1 (home N) over D1's exact files is not D1's twin — D1 ${JSON.stringify(loX.rows.find(r => r.id === 'D1').twins)}, X1 ${JSON.stringify(loX.rows.find(r => r.id === 'X1').twins)}`);
+
+  // A home of twins only: holding out one leaves the home with no other ruled job, counted apart.
+  const onlyTwins = { resources: { d1: lib(), d2: lib(), n1: lib(), n2: lib() }, jobs: { D1: job('D', ['d1']), D2: job('D', ['d2']), N1: job('N', ['n1']), N2: job('N', ['n2']) } };
+  const sig2 = sigOf([F('d1.ts', 'D', { 'lib:d1': 1, 'lib:d2': 1 }), F('d2.ts', 'D', { 'lib:d1': 1, 'lib:d2': 2 }), F('n1.ts', 'N', { 'lib:n1': 1 }), F('n2.ts', 'N', { 'lib:n2': 1 })]);
+  const lo2 = PL.leaveOneOut(sig2, onlyTwins, OPTS);
+  ok(lo2.rows.find(r => r.id === 'D1').ruled.homeHas === 'nothing' && lo2.sole === 2 && !lo2.rows.find(r => r.id === 'D1').ruled.recovered,
+     `a home of twins alone has nothing left when one is held out: counted with the sole homes (${lo2.sole}), not recovered off its own copy`);
+}
+
 console.log('\nSETTINGS — every tuning number is a key:');
 {
   const s = PS.load({ defaultsOnly: true });

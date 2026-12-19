@@ -748,16 +748,16 @@ function placeReport({ print, sig, design, settings, task, args, json, weights, 
       if (!r.built) { print(`  ${r.id}: NOT BUILT — no member file: ${r.why} (counted in the denominator, not recovered)`); continue; }
       const nearest = x => { const v = x.place.views.find(w => w.view === x.place.lead); return v && v.ds ? `; ${v.view} ${v.ds.slice(0, 2).map(d => `${d.owner}${d.source === 'seed' ? '*' : ''} ${Math.max(0, d.d).toFixed(3)}`).join(', ')}` : ''; };
       const s = x => `${x.recovered ? 'recovered' : 'not recovered'} (${x.outcome}${x.placed ? ` ${x.placed}` : ''}${nearest(x)}; its home has ${x.homeHas === 'nothing' ? 'no prototype' : x.homeHas === 'seed' ? 'a seed' : 'other ruled jobs'})`;
-      print(`  ${r.id} (ruled home ${r.home}): ruled prototypes — ${s(r.ruled)} · with seeds — ${s(r.seeded)}`);
+      print(`  ${r.id} (ruled home ${r.home}): ruled prototypes — ${s(r.ruled)} · with seeds — ${s(r.seeded)}${r.twins.length ? ` · held out with its twin${r.twins.length === 1 ? '' : 's'} ${r.twins.join(', ')} (the same member files)` : ''}`);
     }
     const j = PL.judge(lo.k, lo.n, floor);
     print(`  acceptance (ruled prototypes only): ${j.line}`);
-    print(`  of the ${lo.n}: ${lo.sole} held out from a home with no other ruled job (unrecoverable from ruled code by construction); ${lo.unbuilt} not built`);
+    print(`  of the ${lo.n}: ${lo.sole} held out from a home with no other ruled job, twins aside (unrecoverable from ruled code by construction); ${lo.unbuilt} not built; ${lo.withTwins} held out with a twin (a job of the same home over the same member files, #814)`);
     print(`  with ledger seeds (a reading, not the acceptance): ${lo.kSeeded} of ${lo.n}`);
     print(`  spread weighting: ${lo.kRaw === null ? 'OFF (placement.spread.beta unruled) — no comparison run' : `with β = ${opts.beta} ${lo.k} of ${lo.n}; the same run with raw distances ${lo.kRaw} of ${lo.n} (${lo.k > lo.kRaw ? 'weighting recovers more' : lo.k < lo.kRaw ? 'weighting recovers FEWER' : 'no difference'})`}`);
     for (const r of lo.rows) if (r.built && r.raw && r.raw.recovered !== r.ruled.recovered) print(`    ${r.id}: ${r.raw.recovered ? 'recovered raw, lost with weighting' : 'lost raw, recovered with weighting'} (raw ${r.raw.outcome}${r.raw.placed ? ` ${r.raw.placed}` : ''} → weighted ${r.ruled.outcome}${r.ruled.placed ? ` ${r.ruled.placed}` : ''})`);
-    json.place.leaveOneOut = { n: lo.n, k: lo.k, kSeeded: lo.kSeeded, kRaw: lo.kRaw, sole: lo.sole, unbuilt: lo.unbuilt, verdict: j.verdict, floor,
-      rows: lo.rows.map(r => r.built ? { id: r.id, home: r.home, ruled: { ...r.ruled, place: undefined }, seeded: { ...r.seeded, place: undefined }, ...(r.raw ? { raw: { ...r.raw, place: undefined } } : {}) } : r) };
+    json.place.leaveOneOut = { n: lo.n, k: lo.k, kSeeded: lo.kSeeded, kRaw: lo.kRaw, sole: lo.sole, unbuilt: lo.unbuilt, withTwins: lo.withTwins, verdict: j.verdict, floor,
+      rows: lo.rows.map(r => r.built ? { id: r.id, home: r.home, twins: r.twins, ruled: { ...r.ruled, place: undefined }, seeded: { ...r.seeded, place: undefined }, ...(r.raw ? { raw: { ...r.raw, place: undefined } } : {}) } : r) };
   }
 
   if (args.blend) {
