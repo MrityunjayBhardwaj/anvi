@@ -93,6 +93,15 @@ function inject(mode) {
   const timeLine = ctx.split('\n').find((l) => /⏱/.test(l)) || '';
   return { exit: r.status, ctx, timeLine, ms: Date.now() - t };
 }
+// What one run left unchecked for lack of time, and which entries carry a verdict in the cache.
+// How many fit in the budget depends on how fast this machine is right now (#739); that every
+// entry is one or the other, and that the next edit gets further, does not.
+const outOfTime = (timeLine) => ((timeLine.match(/out of time \(([^)]*)\)/) || [])[1] || '').split(', ').filter(Boolean);
+const checked = () => {
+  let keys = [];
+  try { keys = Object.keys(JSON.parse(fs.readFileSync(cachePath, 'utf8'))); } catch { keys = []; }
+  return new Set(['H1', 'H2', 'H3'].filter((id) => keys.some((k) => k.startsWith(`hetvabhasa.md:${id}:`))));
+};
 
 console.log('git that never answers: the hook finishes under the harness timeout and says what it skipped');
 {
@@ -113,10 +122,17 @@ console.log('git that is slow but answers: the budget stops it, and what the bud
 {
   clearCache();
   const first = inject('slow');
-  ok(/out of time \(H3\)/.test(first.timeLine),
-    `after two 1 s entries the third is named, not silently dropped (${first.ms} ms): ${first.timeLine.trim().slice(0, 70)}`);
-  const second = inject('slow');
-  ok(second.timeLine === '', `the next edit checks the rest from the cache, and says nothing about time (${second.ms} ms)`);
+  const skipped = outOfTime(first.timeLine), done = checked();
+  // On a quiet machine two 1 s entries fit and H3 is named; on a loaded one fewer fit. Either way
+  // the budget stops it, and nothing is dropped silently or counted twice.
+  ok(skipped.length >= 1 && skipped.includes('H3') && skipped.every((id) => !done.has(id)) && ['H1', 'H2', 'H3'].every((id) => done.has(id) || skipped.includes(id)),
+    `the budget stops it: every entry is checked or named, and the last is named (${first.ms} ms; checked ${[...done].join(', ') || 'none'}; named ${skipped.join(', ')})`);
+  // Each later edit checks more from the cache, until nothing is left and nothing is said about time.
+  const left = [skipped.length];
+  let last = first;
+  for (let i = 0; i < 3 && last.timeLine !== ''; i++) { last = inject('slow'); left.push(outOfTime(last.timeLine).length); }
+  ok(last.timeLine === '' && checked().size === 3 && left.every((n, i) => i === 0 || n < left[i - 1]),
+    `the next edits check the rest from the cache, each getting further, then say nothing about time (left unchecked: ${left.join(' → ')})`);
 }
 
 console.log('late start: 2.5 s gone before the freshness check begins — only the deadline can hold the 5 s');
@@ -127,7 +143,10 @@ console.log('late start: 2.5 s gone before the freshness check begins — only t
   ok(r.exit === 0 && /DHYANA/.test(r.ctx), `hook exits 0 with the checks injected (${r.ms} ms)`);
   ok(r.ms < 4500, `and finishes in under 4.5 s even so (${r.ms} ms)`);
   ok(/NOT checked/.test(r.ctx), 'and says what it did not check');
-  ok(/out of time \(H2, H3\)/.test(r.timeLine), `the entries with no time left are named, not started: ${r.timeLine.trim().slice(0, 70)}`);
+  // H1's git is cut off; H2 and H3 have no time left (on a loaded machine H1 may have none either).
+  const named = outOfTime(r.timeLine);
+  ok(named.includes('H2') && named.includes('H3') && !checked().has('H2') && !checked().has('H3'),
+    `the entries with no time left are named, not started: ${r.timeLine.trim().slice(0, 70)}`);
 }
 
 console.log('control: git at full speed');
