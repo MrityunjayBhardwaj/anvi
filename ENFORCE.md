@@ -1702,7 +1702,10 @@ loosened until it stops firing guards nothing.
   graph cache (cache format 4); an extractor that reads none is said as NOT MEASURED once per
   session, never as "no copy". `hot-paths.js wrong-fire --kind duplicate --package <d> --file <f>
   --name <n> --reason "<why>"` records a notice that was wrong for its edit. The after-shell pass
-  does not give this notice yet (#824).
+  gives the same notice, under the same key and into the same log, for a name a changed file
+  defines now and did not when the guard last read it (#824): the "before" is that file's entry in
+  the graph cache, and a file the cache does not hold is new. A changed file whose entry predates
+  names being read is NOT MEASURED by name; a first look (no cache) looks for no copy.
 - **Type-only imports are judged only when the design counts them (#605).** Compiled output
   drops an import that only names types, so by default such a dependency is absent from the
   graph — never refused, and an edge carried only by types reads as unused. A design with

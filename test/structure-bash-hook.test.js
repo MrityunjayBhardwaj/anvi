@@ -56,7 +56,9 @@ module.exports = { create: (pkgDir, entry) => entry.broken === 'unmeasured' ? { 
       if (!t) { unresolved++; continue; }
       found.set(t, m[1] === 'export' && (found.get(t) !== false));
     }
-    return { edges: [...found], unresolved };
+    // Top-level definitions, as the TypeScript extractor reads them (#794): a function or a const arrow.
+    const defines = [...new Set([...content.matchAll(/^(?:export\\s+)?(?:function\\s+(\\w+)\\s*\\(|const\\s+(\\w+)\\s*=\\s*\\()/gm)].map(m => m[1] || m[2]))].sort();
+    return { edges: [...found], unresolved, ...(entry.noDefines ? {} : { defines }) };
   },
 }) };
 `);
@@ -195,6 +197,88 @@ const bump = () => new Promise(r => setTimeout(r, 15));
     putIn(lookalike, 'pkg/src/low/a.ts', 'export const a = 1;\n');
     git(lookalike, 'init', '-q');
     ok(B.checkoutsFor(reg, lookalike, H, 'ls').length === 0, 'a different repository with the same layout is not a checkout of it');
+  }
+
+  console.log('\nA COPIED FUNCTION — the duplicate notice the edit-time guard gives, after a shell command too (#824):');
+  {
+    const DUPS = path.join(STATE, 'duplicate-notices.jsonl');
+    // The home: low defines midi, and a pass reads it.
+    await bump();
+    shell('src/low/midi.ts', "export function midi(n) { return n; }\n");
+    hook(bash('x', 'sess-dup-throwaway'));
+    // A heredoc copies it into a NEW file of another component.
+    await bump();
+    shell('src/mid/panel.ts', "export function midi(n) { return n + 0; }\n");
+    const r = hook(bash("cat > src/mid/panel.ts <<'X'\n...\nX", 'sess-dup'));
+    ok(r.exit === 0 && /structure guard \(after a shell command\): DUPLICATE \(a notice, not a refusal\) — pkg: src\/mid\/panel\.ts \(mid\) now defines midi/.test(r.context),
+      'a function copied by the shell into another component is told, as a notice, after the command');
+    ok(r.context.includes('it already has a home: src/low/midi.ts (low)') && r.context.includes('wrong-fire --kind duplicate') && r.context.includes(`--package ${PKG}`),
+      'it names the home, and how to record a wrong notice');
+    const fired = fs.existsSync(DUPS) ? fs.readFileSync(DUPS, 'utf8').trim().split('\n').map(l => JSON.parse(l)) : [];
+    ok(fired.filter(f => f.session === 'sess-dup' && f.file === 'src/mid/panel.ts' && f.name === 'midi' && f.kind === 'fired').length === 1,
+      'the fire is recorded in the same log the edit-time notice writes');
+    // Removed and copied back: the name is added again, and only the once-per-session key keeps it quiet.
+    await bump();
+    shell('src/mid/panel.ts', "export const other = 1;\n");
+    hook(bash('sed -i', 'sess-dup'));
+    await bump();
+    shell('src/mid/panel.ts', "export function midi(n) { return n + 1; }\n");
+    const again = hook(bash('sed -i', 'sess-dup'));
+    ok(!/DUPLICATE/.test(again.context), 'the same file and name copied back this session: not repeated');
+    const fired2 = fs.readFileSync(DUPS, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(f => f.session === 'sess-dup');
+    ok(fired2.length === 1, 'and no second fire is recorded for what was not told');
+
+    // MUST NOT: the shell edits a file that already defined the name.
+    await bump();
+    shell('src/low/midi.ts', "export function midi(n) { return n * 1; }\n");
+    const own = hook(bash('sed -i', 'sess-dup-2'));
+    ok(!/DUPLICATE/.test(own.context), 'a shell edit to a file that already defined the name says nothing');
+
+    // The edit-time guard's key: a Write already told this session is not told again here.
+    await bump();
+    shell('src/mid/panel2.ts', "export const midi = (n) => n;\n");
+    H.claimOnce('sess-dup-3', H.dupNoticeKind('src/mid/panel2.ts', 'midi'), STATE);
+    const shared = hook(bash('cp', 'sess-dup-3'));
+    ok(!/DUPLICATE/.test(shared.context), 'a name the edit-time guard already told for that file is not told again');
+    hook(bash('x', 'sess-dup-throwaway'));
+
+    // COULD NOT TELL: the cache entry predates names being read (a cache from before #794).
+    const design = JSON.parse(fs.readFileSync(DESIGN, 'utf8'));
+    const OLD = path.join(DIR, 'cache-old.json');
+    const old = JSON.parse(fs.readFileSync(CACHE, 'utf8'));
+    for (const f of Object.values(old.files)) delete f.defines;
+    old.key = 'an older format';
+    fs.writeFileSync(OLD, JSON.stringify(old));
+    await bump();
+    shell('src/mid/panel.ts', "export function midi(n) { return n + 2; }\n");
+    const reg = extra => ({ packages: [{ dir: PKG, design: DESIGN, baseline: BASELINE, extractor: EXTRACTOR, ...extra }] });
+    const deps = (cache, state, extra) => ({ registry: reg({ cache, ...extra }), H, stateDir: path.join(DIR, state), readFile: f => fs.readFileSync(f, 'utf8'), rules: R, graph: S });
+    const u = B.evaluate(bash('x', 'sess-dup-4'), deps(OLD, 'state-dup-old'));
+    const said = u.notices.map(([, t]) => t).join('\n');
+    ok(/NOT MEASURED after a shell command — pkg: what this changed file defined before cannot be told/.test(said) && said.includes('  · src/mid/panel.ts'),
+      'a changed file whose record predates names: NOT MEASURED, by name, never silence');
+    ok(!/DUPLICATE/.test(said), 'and it is not told as a copy either way');
+    ok(B.changedFiles(PKG, design, JSON.parse(fs.readFileSync(OLD, 'utf8')), S).changed.length === 0 && Object.values(JSON.parse(fs.readFileSync(OLD, 'utf8')).files).every(f => Array.isArray(f.defines)),
+      'the rebuilt cache carries names, so the next change is looked at');
+
+    // COULD NOT LOOK: an extractor that reads no names at all.
+    await bump();
+    shell('src/mid/panel.ts', "export function midi(n) { return n + 3; }\n");
+    const n = B.evaluate(bash('x', 'sess-dup-5'), deps(path.join(DIR, 'cache-nodefs.json'), 'state-dup-nodefs', { noDefines: true }));
+    ok(n.notices.every(([, t]) => !/DUPLICATE/.test(t)), 'precondition: a first look with this cache says no copy');
+    await bump();
+    shell('src/mid/panel.ts', "export function midi(n) { return n + 4; }\n");
+    const n2 = B.evaluate(bash('x', 'sess-dup-5'), deps(path.join(DIR, 'cache-nodefs.json'), 'state-dup-nodefs', { noDefines: true }));
+    ok(n2.notices.some(([k, t]) => k && k.startsWith('bash-dupunread-') && /duplicate definitions: the graph carries no top-level definitions/.test(t)),
+      'an extractor that reads no names: NOT MEASURED, once per checkout, keyed for once per session');
+
+    // A FIRST LOOK cannot tell what any file gained: it looks for none.
+    const first = B.evaluate(bash('x', 'sess-dup-6'), deps(path.join(DIR, 'cache-first.json'), 'state-dup-first'));
+    ok(first.results[0].kind === 'judged' && first.results[0].first === true && first.results[0].dup === null && !first.notices.some(([, t]) => /DUPLICATE/.test(t)),
+      'a first look (no cache) tells no copy: panel.ts and midi.ts both define midi, and neither is said');
+
+    for (const f of ['src/low/midi.ts', 'src/mid/panel.ts', 'src/mid/panel2.ts']) fs.rmSync(path.join(PKG, f));
+    hook(bash('rm', 'sess-dup-throwaway'));
   }
 
   console.log('\nCOULD NOT LOOK — said once per session, never silence:');

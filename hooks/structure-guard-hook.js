@@ -385,10 +385,16 @@ function recordHotFires(stateDir, pkgDir, sessionId, rows) {
 function dupNoticeKind(rel, name) {
   return 'dup-' + crypto.createHash('sha1').update(`${rel}#${name}`).digest('hex').slice(0, 12);
 }
-function dupNoticeText(pkgName, rel, d, pkgDir) {
+// `shell` (#824): the after-shell pass says the same notice for a name a file gained on disk, which it
+// cannot pin on one command; `worktree` names the checkout when it is not the registered one.
+function dupNoticeText(pkgName, rel, d, pkgDir, { shell = false, worktree = null } = {}) {
   const homes = d.homes.slice(0, 3).map(h => `${h.file} (${h.component})`).join(', ') + (d.homes.length > 3 ? `, and ${d.homes.length - 3} more` : '');
-  return `structure guard: DUPLICATE (a notice, not a refusal) — ${pkgName}: this edit defines ${d.name} in ${rel}` +
-    `${d.component ? ` (${d.component})` : ''}, and ${d.homes.length === 1 ? 'it already has a home' : `${d.homes.length} other components already define it`}: ${homes}. ` +
+  const where = `${rel}${d.component ? ` (${d.component})` : ''}`;
+  const lead = shell
+    ? `structure guard (after a shell command): DUPLICATE (a notice, not a refusal) — ${pkgName}${worktree ? ` (worktree ${worktree})` : ''}: ` +
+      `${where} now defines ${d.name}, which it did not when the guard last read it (by this command, or by anything since)`
+    : `structure guard: DUPLICATE (a notice, not a refusal) — ${pkgName}: this edit defines ${d.name} in ${where}`;
+  return `${lead}, and ${d.homes.length === 1 ? 'it already has a home' : `${d.homes.length} other components already define it`}: ${homes}. ` +
     `If it is the same job, use it from its home instead of copying it; if it is a different thing, a different name keeps the two apart. ` +
     `If this notice is wrong for the edit, record it: node ${HOT_TOOL} wrong-fire --kind duplicate --package ${pkgDir} --file ${rel} --name ${d.name} --reason "<why>"`;
 }

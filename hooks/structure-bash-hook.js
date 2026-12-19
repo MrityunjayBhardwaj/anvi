@@ -41,6 +41,13 @@
 // graph rules and the own check leave of the budget. Out of time, or no type checker: NOT MEASURED,
 // said once per session, never a pass.
 //
+// A COPIED FUNCTION (#824). The edit-time guard tells a Write or Edit that adds a top-level name another
+// component already defines (#794). Here the same notice, with the same once-per-session key and the
+// same fire log: a name a changed file defines now and did not when the guard last read it — the
+// "before" is the file's entry in the graph cache, read before the graph is rebuilt; a file the cache
+// does not hold is new and defined nothing. A file whose entry predates definitions being read is NOT
+// MEASURED, by name. A first look (no cache) cannot tell what any file gained, so it looks for none.
+//
 // WHICH CHECKOUTS (ruled on #771). The one the command ran in, a registered checkout the command's
 // text names by path, and — when the command ran inside any checkout of a registered repository — that
 // repository's other checkouts the guard has already read (it holds a cache for them), so a
@@ -258,6 +265,13 @@ function judgeStructure(co, deps) {
   try { cache = JSON.parse(fs.readFileSync(cachePath, 'utf8')); } catch { cache = null; }
   const seen = changedFiles(co.dir, design, cache, S);
   if (!seen.changed.length) return { kind: 'quiet', pkgName, examined: seen.examined };
+  // What each changed file defined when the guard last read it (#824), taken before the rebuild
+  // below overwrites the cache. Not held: a new file, which defined nothing. Held without names: an
+  // entry written before names were read, which cannot be told from "defined none".
+  const definedBefore = seen.first ? null : new Map(seen.changed.map(rel => {
+    const hit = cache.files[rel];
+    return [rel, !hit ? new Set() : Array.isArray(hit.defines) ? new Set(hit.defines) : null];
+  }));
 
   const extractor = S.loadExtractor(co.entry, co.dir);
   const built = S.buildGraph({ pkgDir: co.dir, design, extractor, cachePath, proposed: null });
@@ -268,6 +282,7 @@ function judgeStructure(co, deps) {
   if (built.notMeasured) return { kind: 'unmeasured', pkgName, why: `${pkgName}: ${built.notMeasured}`, own };
   const why = R.notMeasured(built.graph);
   if (why) return { kind: 'unmeasured', pkgName, why: `${pkgName}: ${why}`, own };
+  const dup = definedBefore ? duplicatesIn(built.graph, design, definedBefore, R) : null;
 
   // Only a finding on a RULED row is said here (a proposed row's is the edit hook's report), so with
   // no ruled door or fields row the type checker would be run for nothing it could say: on stave,
@@ -288,7 +303,21 @@ function judgeStructure(co, deps) {
   // A rule the baseline predates finds things it cannot judge: said, as the edit-time guard says it.
   const unbaselined = R.RULES.filter(rule => ledger[rule].unbaselined && ledger[rule].total > 0).map(rule => ledger[rule].unbaselined);
   return { kind: 'judged', pkgName, first: seen.first, changed: seen.changed, examined: seen.examined, mine,
-    elsewhere: fresh.length - mine.length, blind, unbaselined, own, design, cachePath };
+    elsewhere: fresh.length - mine.length, blind, unbaselined, own, dup, design, cachePath };
+}
+
+// The duplicate notice's reading over the changed files (#824): { dups: [{ rel, d }], unread: [rel] }
+// or { notMeasured } when the graph carries no definitions at all.
+function duplicatesIn(graph, design, definedBefore, R) {
+  if (!(graph.definitions instanceof Map)) return R.duplicateDefinitions(graph, design, null);
+  const dups = [], unread = [];
+  for (const [rel, before] of definedBefore) {
+    if (!before) { unread.push(rel); continue; }
+    const got = R.duplicateDefinitions(graph, design, rel, before);
+    if (got.notMeasured) return { notMeasured: got.notMeasured };
+    for (const d of got.dups) dups.push({ rel, d });
+  }
+  return { dups, unread };
 }
 
 function noticeText(co, j, told, H) {
@@ -388,6 +417,27 @@ function evaluate(payload, deps) {
         (own.unmeasured.length > LIST_MAX ? `\n  · …and ${own.unmeasured.length - LIST_MAX} more` : '') + '\nThat is not a pass.']);
     }
     if (j.kind !== 'judged') continue;
+    const dup = j.dup;
+    if (dup && dup.notMeasured)
+      notices.push([`bash-dupunread-${sha(co.dir)}`, `structure guard: NOT MEASURED after a shell command — ${j.pkgName}: duplicate definitions: ` +
+        `${dup.notMeasured}. A copied function is not being looked for; that is not "no copy".`]);
+    if (dup && dup.unread && dup.unread.length)
+      notices.push([`bash-dupunread-${sha(co.dir + '|' + dup.unread.join('|'))}`, `structure guard: NOT MEASURED after a shell command — ${j.pkgName}: ` +
+        `what ${dup.unread.length === 1 ? 'this changed file' : `these ${dup.unread.length} changed files`} defined before cannot be told ` +
+        '(the guard\'s record of them predates reading definitions), so a function copied into ' + (dup.unread.length === 1 ? 'it' : 'them') +
+        ' is not looked for:\n' + dup.unread.slice(0, LIST_MAX).map(r => `  · ${r}`).join('\n') +
+        (dup.unread.length > LIST_MAX ? `\n  · …and ${dup.unread.length - LIST_MAX} more` : '') + '\nThe next change to each is looked at. That is not "no copy".']);
+    if (dup && dup.dups && dup.dups.length) {
+      // The edit-time guard's key, so a Write the guard already told is not told again here.
+      const told = dup.dups.filter(({ rel, d }) => H.claimOnce(payload.session_id, H.dupNoticeKind(rel, d.name), stateDir));
+      j.dupTold = told.length;
+      const worktree = co.checkout === 'registered' ? null : co.dir;
+      for (const { rel, d } of told) notices.push([null, H.dupNoticeText(j.pkgName, rel, d, co.entry.dir, { shell: true, worktree })]);
+      try {
+        for (const rel of new Set(told.map(t => t.rel)))
+          H.recordDupFires(stateDir, co.entry.dir, payload.session_id, rel, told.filter(t => t.rel === rel).map(t => t.d));
+      } catch (e) { try { H.recordFailure(path.join(stateDir, 'errors.log'), `${new Date().toISOString()}\tafter-bash: duplicate fire not recorded: ${e && e.message}\n`); } catch { /* nothing more */ } }
+    }
     // Once per session per violation: a marker per key, claimed here so only the untold are listed.
     const told = j.mine.filter(f => H.claimOnce(payload.session_id, `bash-${sha(co.dir + '|' + f.rule + '|' + f.key)}`, stateDir));
     j.told = told.length;
@@ -404,7 +454,7 @@ function evaluate(payload, deps) {
   return { notices, results };
 }
 
-module.exports = { checkoutsFor, worktreesOf, changedFiles, judgeCheckout, checkFileEdits, ownCheck, evaluate, noticeText, LIST_MAX, EXIT_MARGIN_MS };
+module.exports = { checkoutsFor, worktreesOf, changedFiles, judgeCheckout, duplicatesIn, checkFileEdits, ownCheck, evaluate, noticeText, LIST_MAX, EXIT_MARGIN_MS };
 
 if (require.main === module) {
   const STARTED_AT = Date.now();   // the registration's clock starts with the process, not with the input

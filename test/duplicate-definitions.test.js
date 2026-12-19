@@ -54,6 +54,10 @@ console.log('\nTHE RULE — a name the edit adds that another component defines:
   // Disk version unreadable (null): every name counts as added — the notice errs toward speaking.
   const unread = R.duplicateDefinitions(graphOf({ 'src/engine/a.ts': ['clamp'], 'src/codeView/b.ts': ['clamp'] }, null), DESIGN, 'src/codeView/b.ts');
   ok(unread.dups.length === 1, 'a disk version that could not be read counts every name as added');
+  // A caller that knows the before set another way (the after-shell pass reads it from the cache, #824).
+  const given = R.duplicateDefinitions(graphOf({ 'src/engine/a.ts': ['clamp'], 'src/codeView/b.ts': ['clamp'] }, []), DESIGN, 'src/codeView/b.ts', new Set(['clamp']));
+  const notGiven = R.duplicateDefinitions(graphOf({ 'src/engine/a.ts': ['clamp'], 'src/codeView/b.ts': ['clamp'] }, ['clamp']), DESIGN, 'src/codeView/b.ts', new Set());
+  ok(given.dups.length === 0 && notGiven.dups.length === 1, 'a before set the caller passes wins over the graph\'s own, both ways');
   // Could not look: no definitions in the graph.
   const blind = R.duplicateDefinitions({ definitions: null }, DESIGN, 'src/engine/a.ts');
   ok(typeof blind.notMeasured === 'string' && !blind.dups, `a graph without definitions says it could not look, never "no copy" (${blind.notMeasured})`);

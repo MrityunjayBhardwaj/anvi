@@ -545,12 +545,14 @@ function hotPathsTouched(design, graph, rel) {
 // defines, with those homes. A copy inside one component is not an ownership question and is not
 // said. `{ notMeasured }` when the graph carries no definitions (a named extractor, an old cache),
 // so "could not look" never reads as "no copy". A file whose disk version could not be read counts
-// every name it defines as added: the notice errs toward speaking.
-function duplicateDefinitions(graph, design, rel) {
+// every name it defines as added: the notice errs toward speaking. `before` names what `rel` defined
+// before the change when the caller knows it some other way (the after-shell pass reads it from the
+// graph cache, #824); otherwise it is the graph's `definedBefore`.
+function duplicateDefinitions(graph, design, rel, before = graph && graph.definedBefore) {
   if (!graph || !(graph.definitions instanceof Map)) return { notMeasured: 'the graph carries no top-level definitions (an extractor that does not read them)' };
   const mine = graph.definitions.get(rel);
   if (!mine || !mine.size) return { added: [], dups: [] };
-  const before = graph.definedBefore instanceof Set ? graph.definedBefore : new Set();
+  if (!(before instanceof Set)) before = new Set();
   const added = [...mine].filter(n => !before.has(n)).sort();
   if (!added.length) return { added, dups: [] };
   const of = componentOf(design, design && design.root ? stripSlash(String(design.root)) + '/' : '');
