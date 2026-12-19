@@ -134,7 +134,7 @@ console.log('\nTHE EXTRACTOR ON REAL SOURCE — run when STRUCTURE_TS_FROM names
     put('src/visualizers/viaAlias.ts', "const g = globalThis as unknown as { soundMap?: { get(): object } }\nexport const keys = () => Object.keys(g.soundMap!.get())\n");
     put('src/visualizers/notGlobal.ts', "const soundMap = { get: () => ({}) }\nconst holder = { soundMap }\nexport const f = soundMap.get()\nexport const g = holder.soundMap\n// globalThis.soundMap in a comment\nexport const h = 'globalThis.soundMap'\n");
     const ex = S.tsExtractor(P);
-    ok(!ex.notMeasured && /\+globals$/.test(ex.id), `the extractor id names that it reads globals (${ex.id || ex.notMeasured})`);
+    ok(!ex.notMeasured && /\+globals(\+|$)/.test(ex.id), `the extractor id names that it reads globals (${ex.id || ex.notMeasured})`);
     const gl = rel => ex.edges(rel, fs.readFileSync(path.join(P, rel), 'utf8')).globals;
     ok(gl('src/engine/StrudelEngine.ts').join() === 'soundMap', `a write through a double cast is read (${JSON.stringify(gl('src/engine/StrudelEngine.ts'))})`);
     ok(gl('src/visualizers/loadedSounds.ts').join() === 'soundMap', `t11 r3's read through a cast is read (${JSON.stringify(gl('src/visualizers/loadedSounds.ts'))})`);
