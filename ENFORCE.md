@@ -1626,6 +1626,17 @@ loosened until it stops firing guards nothing.
   only with no registered package in the checkout and no task declared.
   A baseline written before the rule has no `owner` section: the rule is not judged against it,
   and both the report and the hook (once per session) say so.
+- **The ownership map of one area (#650).** `scripts/ownership-index.js --owners <component>`
+  prints, from the project's own type checker beside the design's ledger rows, who writes each
+  module state the area declares and each state elsewhere it writes, which of its symbols reach
+  each package it uses (and every other component that does), and who calls each `<pkg>#<member>`
+  syntax row it owns or calls. Each answer carries the ledger's owner (or "no ledger row") and its
+  could-not-tell count (escapes, unbound imports, calls on an untraced `any`). **SECOND HOME**:
+  two or more components holding one resource, counting a state's declaring component as a
+  holder, or any component other than the ledger's owner holding it. A framework, a runtime's
+  built-in module (`fs`, `path`) and code in no component are listed and never a home. The
+  summary prints each kind's second homes against its denominator, zero included. It reads; it
+  rules and refuses nothing. It does not read PLACE, so the hold (#795) does not apply.
 - **Runtime co-execution verifies a plan; it never refuses an edit (#713).**
   `node scripts/coexecution.js --coverage <dir> --source-root <dir> --graph <g> --design <d>
   --project <name> [--pair <A>,<B>] [--plan <plan.json>]` reads per-test coverage (produced by
