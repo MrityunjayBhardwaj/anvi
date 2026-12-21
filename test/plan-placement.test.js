@@ -141,7 +141,9 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
     const floor = (rate, name) => { const f = path.join(DIR, name); fs.writeFileSync(f, JSON.stringify({ settings: {
       'placement.leaveOneOut.minRate': { value: rate, ruled: '2026-12-10', why: 'fixture' }, 'placement.leaveOneOut.minJobs': { value: 1, ruled: '2026-12-10', why: 'fixture' } } })); return f; };
     const planFile = (name, text) => { const f = path.join(DIR, name); fs.writeFileSync(f, text); return f; };
-    const run = (p, extra = []) => { const r = spawnSync(process.execPath, [TOOL, '--design', df, '--package', Q, '--typescript', tsDir, '--plan', p, ...extra], { encoding: 'utf8', timeout: 120000 });
+    const run = (p, extra = []) => { const r = spawnSync(process.execPath, [TOOL, '--design', df, '--package', Q, '--typescript', tsDir, '--plan', p, ...extra], { encoding: 'utf8', timeout: 120000,
+      // HERMETIC: --plan records the session's plan in force under HOME (#649); never the machine's.
+      env: { ...process.env, HOME: path.join(DIR, 'home'), CLAUDE_CODE_SESSION_ID: 'sess-plan-test' } });
       return { code: r.status, out: (r.stdout || '') + (r.stderr || '') }; };
 
     const good = run(planFile('good.md', plan(
@@ -151,8 +153,9 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
       row('pass the bytes on', 'reuse', 'src/engine/decode.ts#helper'),
       row('load through the barrel', 'reuse', 'src/viz/index.ts#loadSound', 'snd'),
       row('draw the wave', 'new', 'viz', 'p5', 'rejected src/viz/scope.ts#drawScopeSound (a scope, not a wave)'))), ['--settings', floor(0.8, 'f08.json')]);
-    ok(good.code === 0 && /6 jobs · 6 confirmed · 0 refused · 0 not checked/.test(good.out) && /verdict: CONFIRMED/.test(good.out),
-      `a plan whose every row holds: exit 0, CONFIRMED (exit ${good.code})`);
+    ok(good.code === 0 && /6 jobs · 6 confirmed · 0 refused · 0 not checked/.test(good.out) && /verdict: CONFIRMED/.test(good.out)
+      && fs.existsSync(path.join(DIR, 'home', '.claude', 'structure-guard-cache', 'placement-plans', 'sess-plan-test.json')),
+      `a plan whose every row holds: exit 0, CONFIRMED, its record in the test's own HOME (exit ${good.code})`);
     ok(/loadSound found \(a top-level function\)/.test(good.out) && /loaded found \(a module state\)/.test(good.out) && /VOLUME found \(an export\)/.test(good.out) && /helper found \(a top-level function\)/.test(good.out) &&
       /src\/viz\/index\.ts#loadSound found \(a re-export, declared in src\/engine\/audio\.ts\); its home is src\/engine\/audio\.ts, in engine/.test(good.out),
       'a function, a module state, an exported constant and an unexported function are each found by the type checker');
