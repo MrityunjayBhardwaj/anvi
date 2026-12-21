@@ -85,7 +85,10 @@ function hook(payload) {
 const edit = (rel, from, to, session) => ({ session_id: session, cwd: PKG, tool_name: 'Edit', tool_input: { file_path: path.join(PKG, rel), old_string: from, new_string: to, replace_all: false } });
 const write = (rel, content, session) => ({ session_id: session, cwd: PKG, tool_name: 'Write', tool_input: { file_path: path.join(PKG, rel), content } });
 const NOTICE = /NOT IN THE PLAN \(a notice, not a refusal\)/;
-const fires = () => { try { return fs.readFileSync(path.join(STATE, H.PLACEMENT_LOG), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+const logRows = () => { try { return fs.readFileSync(path.join(STATE, H.PLACEMENT_LOG), 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch { return []; } };
+const fires = () => logRows().filter(r => r.kind !== 'seen');
+// Every new export seen under a plan, placed or not (#650 --placement's denominator): "name:placed|unplaced".
+const seen = sid => logRows().filter(r => r.kind === 'seen' && r.session === sid).map(r => `${r.name}:${r.placed ? 'placed' : 'unplaced'}`).join();
 
 console.log('\nWHAT A ROW PLACES — runs everywhere:');
 {
@@ -106,6 +109,7 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   // Must-not first: no plan in force for this session.
   const none = hook(edit('src/mid/m.ts', 'export const m = a;\n', 'export const m = a;\nexport function extra() {}\n', 'sess-none'));
   ok(none.exit === 0 && !none.denied && !NOTICE.test(none.context), `no plan in force: silent (exit ${none.exit})`);
+  ok(seen('sess-none') === '', 'must-not: with no plan in force, no new export is logged as seen');
 
   recordFor('sess-1');
   const t0 = Date.now();
@@ -122,6 +126,7 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   const f1 = fires();
   ok(f1.length === 1 && f1[0].kind === 'fired' && f1[0].name === 'extra' && f1[0].file === 'src/mid/m.ts' && f1[0].plan === PLAN && f1[0].session === 'sess-1',
     `the fire is logged for the --placement report and wrong-fire counting (${JSON.stringify(f1[0] || null)})`);
+  ok(seen('sess-1') === 'extra:unplaced', `the new export is logged as seen, unplaced — the report's denominator (${seen('sess-1')})`);
 
   const again = hook(edit('src/mid/m.ts', 'export const m = a;\n', 'export const m = a;\nexport function extra() {}\n', 'sess-1'));
   ok(!NOTICE.test(again.context) && fires().length === 1, 'the same export in the same session is not told again, nor logged again');
@@ -129,6 +134,7 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   const logged = fires().filter(r => r.session === 'sess-1').map(r => r.name).join();
   ok(/the export extra2/.test(both.context) && !/the export extra to/.test(both.context) && logged === 'extra,extra2',
     `an edit adding a told export and a new one: only the new one is told and logged (logged: ${logged})`);
+  ok(seen('sess-1') === 'extra:unplaced,extra2:unplaced', `each new export is seen once per session, the first sighting kept (${seen('sess-1')})`);
 
   // The plan gains the row: the table is re-read from the file, so the notice is off at once.
   recordFor('sess-2');
@@ -137,6 +143,7 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   ok(placed.exit === 0 && !NOTICE.test(placed.context), 'must-not: once the table places it (re-read from the file), nothing is said');
   const other = hook(edit('src/mid/m.ts', 'export const m = a;\n', 'export const m = a;\nexport function another() {}\n', 'sess-2'));
   ok(NOTICE.test(other.context) && /the export another/.test(other.context), 'a different unplaced export in the same file still is');
+  ok(seen('sess-2') === 'extra:placed,another:unplaced', `a placed export is seen as placed, an unplaced one as unplaced (${seen('sess-2')})`);
 
   // A new row in the component places what lands there.
   recordFor('sess-3');
@@ -150,6 +157,7 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   const nf = hook(write('src/low/fresh.ts', 'const local = 1;\n', 'sess-3'));
   ok(NOTICE.test(nf.context) && /this edit creates src\/low\/fresh\.ts \(low\), and no row of the plan's placement table places anything in it/.test(nf.context) && !/--name/.test(nf.context.split('\n').find(l => NOTICE.test(l)) || ''),
     'a new file no row places is told as a file, with no name');
+  ok(!seen('sess-3').split(',').some(x => x.startsWith('null')) && seen('sess-3').startsWith('draw:placed'), `a new file with no export adds no seen row; the export in the new row's component is seen as placed (${seen('sess-3')})`);
   const nf2 = hook(write('src/low/fresh2.ts', 'export function helper() {}\n', 'sess-3'));
   ok(NOTICE.test(nf2.context) && /the export helper to src\/low\/fresh2\.ts/.test(nf2.context), 'a new file\'s unplaced export is told by name');
   const nf3 = hook(write('src/top/fresh.ts', 'export function draw2() {}\n', 'sess-3'));
@@ -165,6 +173,7 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   writePlan('| read a | reuse | src/low/a.ts#a | | |');
   const refused = hook(edit('src/low/a.ts', 'export const a = 1;\n', "import { up } from '../top/t';\nexport const a = up;\nexport function z() {}\n", 'sess-5'));
   ok(refused.exit === 2 && refused.denied && !NOTICE.test(refused.reason + refused.context), `must-not: a refused edit carries no placement notice (exit ${refused.exit})`);
+  ok(seen('sess-5') === '', 'must-not: an export in a refused edit is not logged as seen (it was not written)');
 
   // The gate open: the candidate points at the placer instead of HELD.
   recordFor('sess-6', { gate: { open: true, k: 9, n: 10, verdict: 'meets the floor', line: '9 of 10 = 0.900 — meets the floor 0.8' } });
@@ -198,6 +207,16 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   ok(wf.status === 0 && rows.some(r => r.kind === 'wrong' && r.name === 'extra' && r.reason === 'part of keep m'), `wrong-fire --kind placement appends a wrong row (exit ${wf.status})`);
   const wf2 = spawnSync(process.execPath, [HOT, 'wrong-fire', '--kind', 'placement', '--package', PKG, '--reason', 'x', '--state-dir', STATE], { encoding: 'utf8' });
   ok(wf2.status !== 0 && /missing --file/.test(wf2.stdout + wf2.stderr), 'wrong-fire --kind placement without --file is refused');
+
+  // The --placement report (#650) over the log the hook above really wrote.
+  const rep = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'ownership-index.js'), '--placement', '--package', PKG], { encoding: 'utf8', timeout: 30000, env: { ...process.env, HOME } });
+  const all = logRows();
+  const s1 = all.filter(r => r.session === 'sess-1');
+  const sn = all.filter(r => r.kind === 'seen');
+  ok(rep.status === 0 && new RegExp(`sess-1: ${s1.filter(r => r.kind === 'fired').length} notices · new exports placed by the plan: 0 of ${s1.filter(r => r.kind === 'seen').length} \\(0%\\)`).test(rep.stdout)
+    && new RegExp(`placed by the plan when first written: ${sn.filter(r => r.placed).length} of ${sn.length} `).test(rep.stdout)
+    && /1 recorded as wrong/.test(rep.stdout) && /NOT COUNTED: \d+ plan checks recorded before verdicts were kept/.test(rep.stdout),
+    `--placement reads the log the hook wrote (exit ${rep.status}): ${(rep.stdout.split('\n').find(l => /first written/.test(l)) || rep.stdout.slice(0, 200)).trim()}`);
 }
 
 const GATED = 6;
@@ -238,7 +257,8 @@ console.log('\nTHE REAL EXTRACTOR AND THE RECORD — run when STRUCTURE_TS_FROM 
       { encoding: 'utf8', timeout: 120000, env: { ...process.env, HOME } });
     const rec = (() => { try { return JSON.parse(fs.readFileSync(PP.planRecordPath(STATE, 'sess-ts'), 'utf8')); } catch { return null; } })();
     ok(r.status === 0 && /plan in force: recorded for session sess-ts/.test(r.stdout) && rec && rec.plan === path.join(DIR, 'ts-plan.md') && rec.package === fs.realpathSync(Q) &&
-      rec.gate && rec.gate.open === false && /NOT JUDGED/.test(rec.gate.line), `--plan --session records the plan, the package and the gate (exit ${r.status}; ${rec ? rec.gate.line : 'no record'})`);
+      rec.gate && rec.gate.open === false && /NOT JUDGED/.test(rec.gate.line) && rec.verdicts && rec.verdicts.rows === 1 && rec.verdicts.new === 0 && rec.verdicts.newWithReason === 0,
+      `--plan --session records the plan, the package, the gate and the verdict counts (exit ${r.status}; ${rec ? `${rec.gate.line}; ${JSON.stringify(rec.verdicts)}` : 'no record'})`);
     const r2 = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'ownership-index.js'), '--design', df, '--package', Q, '--typescript', tsDir, '--plan', path.join(DIR, 'ts-plan.md')],
       { encoding: 'utf8', timeout: 120000, env: { ...process.env, HOME, CLAUDE_CODE_SESSION_ID: '' } });
     ok(r2.status === 0 && /plan in force: NOT RECORDED — no session/.test(r2.stdout), 'no session: NOT RECORDED, said');

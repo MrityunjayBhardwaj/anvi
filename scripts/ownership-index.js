@@ -62,6 +62,10 @@
 //     [--leave-one-out]                        each ruled job held out and placed; recovery k of n against the
 //                                              ruled floor, "underpowered, k of n" below its minimum job count
 //     [--blend]                                each pair of nearest owners: a blended task must answer "split"
+//     --placement [--since <iso>] [--state-dir <dir>]   how far edits departed from plans (#650): notices per
+//                                              session (#649), the share of new exports placed by the plan when first
+//                                              written, the share of "new" verdicts that carried a reason. Needs only
+//                                              --package; reads the guard's state dir, no TypeScript
 //     [--plan <PLAN.md>]                       check the plan's placement table (#648, hooks/plan-placement.js):
 //                                              each job's verdict and home confirmed against the code and the
 //                                              ledger; per-job candidates HELD below the leave-one-out floor. Records the
@@ -109,8 +113,8 @@ const MUTATORS = new Set(['set', 'delete', 'add', 'clear', 'push', 'pop', 'shift
 const CONTAINERS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Array']);
 const REPEATABLE = new Set(['load', 'state', 'define', 'callers', 'signatures', 'syntax', 'task-resources', 'task-files']);
 const FLAGS = new Set(['design', 'package', 'typescript', 'load', 'state', 'define', 'callers', 'findings', 'refresh', 'json', 'signatures', 'placement-reading', 'project', 'settings', 'syntax', 'owners', 'plan', 'session',
-  'task', 'task-resources', 'task-files', 'leave-one-out', 'blend']);
-const BOOLEAN = new Set(['findings', 'placement-reading', 'leave-one-out', 'blend']);
+  'placement', 'since', 'state-dir', 'task', 'task-resources', 'task-files', 'leave-one-out', 'blend']);
+const BOOLEAN = new Set(['findings', 'placement-reading', 'leave-one-out', 'blend', 'placement']);
 
 function loadTypeScript(pkgDir, explicit) {
   let p;
@@ -905,13 +909,53 @@ function planReport({ print, ix, sig, design, settings, planText, file, json, we
   else {
     try {
       const at = PP.recordPlan(require('../hooks/structure-guard-hook.js').STATE_DIR, session, { version: 1, session, plan: path.resolve(file), package: fs.realpathSync(pkgDir),
-        designId: R.designId(design), checkedAt: new Date().toISOString(), status: res.status, gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict, line: gate.line } });
+        designId: R.designId(design), checkedAt: new Date().toISOString(), status: res.status, verdicts: PP.verdictCounts(res), gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict, line: gate.line } });
       print(`  plan in force: recorded for session ${session} (${at}); an edit adding an export no row places is told, never refused`);
     } catch (e) { print(`  plan in force: NOT RECORDED — ${e.message}`); }
   }
   json.plan = { file, status: res.status, problem: res.problem || null, gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict }, ms,
     rows: res.rows.map(r => ({ line: r.line, job: r.job, verdict: r.verdict, home: r.home, homeComponent: r.homeComponent, touches: r.touches, status: r.status, refusals: r.refusals, notChecked: r.notChecked, ledger: r.ledger })) };
   return res.status === 'CONFIRMED' ? 0 : res.status === 'REFUSED' ? 1 : 3;
+}
+
+// HOW FAR EDITS DEPARTED FROM PLANS (#650 --placement). Reads what the guard and the plan check left
+// in the state dir — the plans in force (hooks/plan-placement.js) and the guard's placement log — and
+// nothing else: no TypeScript, no design. The population and the window are printed every time, and
+// every count, zero included; a share is printed only over a denominator above zero.
+function placementReport({ print, pkgDir, stateDir, since, json }) {
+  const real = p => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
+  const pkg = real(pkgDir);
+  const planDir = path.join(stateDir, PP.PLAN_DIR);
+  const logFile = path.join(stateDir, require('../hooks/structure-guard-hook.js').PLACEMENT_LOG);
+  const records = []; let badRecords = 0;
+  let names = [];
+  try { names = fs.readdirSync(planDir).filter(n => n.endsWith('.json')); } catch (e) { if (e.code !== 'ENOENT') return { notMeasured: `cannot list ${planDir}: ${e.message}` }; }
+  for (const n of names) { try { records.push(JSON.parse(fs.readFileSync(path.join(planDir, n), 'utf8'))); } catch { badRecords++; } }
+  const rows = []; let badRows = 0; let logLines = 0;
+  let text = '';
+  try { text = fs.readFileSync(logFile, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') return { notMeasured: `cannot read ${logFile}: ${e.message}` }; }
+  for (const l of text.split('\n').filter(x => x.trim())) { logLines++; try { rows.push(JSON.parse(l)); } catch { badRows++; } }
+  const sm = PP.placementSummary({ records, rows, pkg, since, real });
+  const pct = (k, n) => n ? `${k} of ${n} (${Math.round(100 * k / n)}%)` : `${k} of 0 (no share: nothing to count)`;
+  print('PLACEMENT — how far edits departed from plans (#650)');
+  print(`  package     ${pkg}`);
+  print(`  window      ${since ? `from ${since} (a plan by when it was checked, a log row by when it was written)` : 'all time (no --since)'} · read ${new Date().toISOString()}`);
+  print(`  sources     ${plural(names.length, 'plan-in-force record')} in ${planDir}${badRecords ? ` (${badRecords} unreadable, not counted)` : ''} · ${plural(logLines, 'log row')} in ${logFile}${badRows ? ` (${badRows} unreadable, not counted)` : ''}`);
+  print(`  population  ${plural(sm.records, 'plan check')} recorded for this package in the window (${Object.entries(sm.statuses).sort().map(([k, v]) => `${v} ${k}`).join(', ') || 'none'}), ${plural(sm.plans.length, 'distinct plan')}, ${plural(sm.sessions.length, 'session')}`);
+  print('');
+  print(`NOTICES PER SESSION ("not in the plan", told once per session per file and name)`);
+  if (!sm.sessions.length) print('  (no session with a plan in force for this package in the window)');
+  for (const x of sm.sessions) print(`  ${x.session}: ${plural(x.fired, 'notice')}${x.firedFiles ? ` (${x.firedFiles} for a new file)` : ''} · new exports placed by the plan: ${pct(x.placed, x.seen)}${x.plans.length ? ` · plan ${x.plans.join(', ')}` : ' · no plan check recorded in the window'}`);
+  print(`  total: ${plural(sm.fired, 'notice')} · ${plural(sm.wrong, 'recorded as wrong', 'recorded as wrong')} (hot-paths.js wrong-fire --kind placement)`);
+  print('');
+  print('NEW SYMBOLS PLANNED (an export an edit added under a plan in force; the first sighting per session, file and name)');
+  print(`  placed by the plan when first written: ${pct(sm.placed, sm.seen)} · not placed: ${sm.seen - sm.placed}`);
+  print('');
+  print('"NEW" VERDICTS WITH A REASON (rows of the plans as they were checked)');
+  print(`  with a reason: ${pct(sm.verdicts.newWithReason, sm.verdicts.new)} · over ${plural(sm.verdicts.rows, 'row')} in ${plural(sm.verdicts.counted, 'plan check')}`);
+  if (sm.verdicts.uncounted) print(`  NOT COUNTED: ${plural(sm.verdicts.uncounted, 'plan check')} recorded before verdicts were kept on the record — their rows are not in this share`);
+  json.placement = { package: pkg, since: since || null, stateDir, badRecords, badRows, ...sm };
+  return {};
 }
 
 // ── the report ───────────────────────────────────────────────────────────────────────────────
@@ -932,6 +976,21 @@ function main(argv) {
     const v = argv[++i];
     if (v === undefined) return stop(`--${k} needs a value`);
     if (REPEATABLE.has(k)) args[k].push(v); else args[k] = v;
+  }
+  if (args.since !== undefined && !args.placement) return stop('--since goes with --placement');
+  if (args.placement) {
+    if (!args.package) return stop('usage: --placement --package <dir> [--since <iso>] [--state-dir <dir>]');
+    let since = null;
+    if (args.since !== undefined) {
+      const d = new Date(args.since);
+      if (Number.isNaN(d.getTime())) return stop(`--since ${JSON.stringify(args.since)} is not a time (an ISO date, e.g. 2026-12-01)`);
+      since = d.toISOString();
+    }
+    const json = {};
+    const r = placementReport({ print, pkgDir: path.resolve(args.package), stateDir: args['state-dir'] ? path.resolve(args['state-dir']) : require('../hooks/structure-guard-hook.js').STATE_DIR, since, json });
+    if (r.notMeasured) return stop(r.notMeasured);
+    if (args.json) fs.writeFileSync(args.json, JSON.stringify(json, null, 1) + '\n');
+    return 0;
   }
   if (!args.design || !args.package) return stop('usage: --design <design.json> --package <dir> [queries]');
   let design;

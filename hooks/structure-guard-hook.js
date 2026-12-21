@@ -434,6 +434,18 @@ function recordPlacementFires(stateDir, pkgDir, sessionId, rel, plan, items) {
   const ts = new Date().toISOString();
   fs.appendFileSync(path.join(stateDir, PLACEMENT_LOG), items.map(u => JSON.stringify({ ts, kind: 'fired', package: pkgDir, file: rel, name: u.name, plan, session: sessionId || null })).join('\n') + '\n');
 }
+// Every new export seen under a plan in force, placed or not, once per session per file and name
+// (#650 --placement): the denominator of "the share of new symbols that were planned". The first
+// sighting is what counts — an export written before its row was added reads as unplanned.
+function placementSeenKind(plan, rel, name) {
+  return 'plan-seen-' + crypto.createHash('sha1').update(`${plan}|${rel}#${name}`).digest('hex').slice(0, 12);
+}
+function recordPlacementSeen(stateDir, pkgDir, sessionId, rel, plan, seen) {
+  if (!seen || !seen.length) return;
+  fs.mkdirSync(stateDir, { recursive: true });
+  const ts = new Date().toISOString();
+  fs.appendFileSync(path.join(stateDir, PLACEMENT_LOG), seen.map(x => JSON.stringify({ ts, kind: 'seen', package: pkgDir, file: rel, name: x.name, placed: x.placed, plan, session: sessionId || null })).join('\n') + '\n');
+}
 // What the plan in force says about this edit: { notices, unplaced, plan } — empty when no plan is in
 // force, or the plan is another package's.
 function placementRead({ PP, stateDir, sessionId, owner, home, pkgName, design, graph, rel, readFile, R }) {
@@ -453,7 +465,8 @@ function placementRead({ PP, stateDir, sessionId, owner, home, pkgName, design, 
   const added = [...(graph.exported.get(rel) || [])].filter(n => !before.has(n)).sort();
   const component = R.componentOf(design, design.root ? String(design.root).replace(/\/+$/, '') + '/' : '')(rel);
   const unplaced = PP.unplaced(inForce.rows, { rel, component, added, isNew: !!graph.proposedIsNew });
-  return { plan, unplaced, ms: Date.now() - t0,
+  const out = new Set(unplaced.map(u => u.name));
+  return { plan, unplaced, seen: added.map(name => ({ name, placed: !out.has(name) })), ms: Date.now() - t0,
     notices: unplaced.map(u => [placementNoticeKind(plan, rel, u.name), placementNoticeText(pkgName, rel, component, u, inForce.record, home)]) };
 }
 
@@ -964,7 +977,7 @@ function noticesOnce(sessionId, notices, stateDir, event = 'PreToolUse') {
   return due.map(([kind]) => kind);
 }
 
-module.exports = { stored, gitRootOf, cacheFor, baselineCommand, claimOnce, realNear, checkoutOf, checkoutMatch, packageFor, proposedContent, refusalText, evaluate, unmappedKind, hotNoticeKind, hotNoticeText, hotAdviceText, recordHotFires, dupNoticeKind, dupNoticeText, recordDupFires, placementNoticeKind, placementNoticeText, recordPlacementFires, placementRead, PLACEMENT_LOG, JUDGED_TOOLS, UNJUDGED_TOOLS, noticeOnce, noticesOnce, pruneNotices, recordFailure,
+module.exports = { stored, gitRootOf, cacheFor, baselineCommand, claimOnce, realNear, checkoutOf, checkoutMatch, packageFor, proposedContent, refusalText, evaluate, unmappedKind, hotNoticeKind, hotNoticeText, hotAdviceText, recordHotFires, dupNoticeKind, dupNoticeText, recordDupFires, placementNoticeKind, placementNoticeText, recordPlacementFires, placementSeenKind, recordPlacementSeen, placementRead, PLACEMENT_LOG, JUDGED_TOOLS, UNJUDGED_TOOLS, noticeOnce, noticesOnce, pruneNotices, recordFailure,
   shadowCheck, shadowLogPath, recordShadow, checkVersion, runCheck, checkFileRefusal, reachRefusal, goPath, liveGo, recordGo, CHECK_MODES, GO_TTL_MS, REGISTRY, STATE_DIR,
   registryInForce: LOCK.registryInForce, LOCKED: LOCK.LOCKED, NOTICE_TTL_MS, LOG_MAX_BYTES, CHECK_TIMEOUT_MS, HOOK_BUDGET_MS, EXIT_MARGIN_MS, CHECK_MIN_MS };
 
@@ -1055,6 +1068,10 @@ if (require.main === module) {
       if (pl && pl.unplaced.length && due) try {
         recordPlacementFires(STATE_DIR, result.hotPackage, payload.session_id, result.dupRel, pl.plan, pl.unplaced.filter(u => due.includes(placementNoticeKind(pl.plan, result.dupRel, u.name))));
       } catch (e) { try { recordFailure(LOG, `${new Date().toISOString()}\tplacement fire not recorded: ${e && e.message}\n`); } catch { /* nothing more */ } }
+      if (pl && pl.seen && pl.seen.length) try {
+        recordPlacementSeen(STATE_DIR, result.hotPackage, payload.session_id, result.dupRel, pl.plan,
+          pl.seen.filter(x => claimOnce(payload.session_id, placementSeenKind(pl.plan, result.dupRel, x.name), STATE_DIR)));
+      } catch (e) { try { recordFailure(LOG, `${new Date().toISOString()}\tplacement sighting not recorded: ${e && e.message}\n`); } catch { /* nothing more */ } }
       process.exit(0);
     } catch (e) {
       // Fail open on its own bugs — and record it, because a crash and "nothing to refuse"
