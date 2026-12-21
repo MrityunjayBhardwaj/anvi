@@ -169,6 +169,11 @@ Agent(
   `node "$HOME/.claude/anvi/scripts/boundary-entries.js" {BOUNDARY_IDS}` and read its
   whole output, counts first. Withheld ids are named there and are NOT in the output.
 
+  Jobs before files: write the plan's Placement table first (your agent file's
+  <placement> section): one row per job, one verdict (extend / reuse / new), the home,
+  the ledger resources it touches, and the reason. The checker confirms it against
+  the code and the ledger.
+
   Every task must include:
   - Ownership statement: who creates, transforms, consumes each piece of data
   - Lifecycle statement: execution sequence for timing-sensitive operations
@@ -191,6 +196,22 @@ Agent(
 <step name="plan_check">
 **Skip if --skip-check flag is set.**
 
+First, find the registered package this checkout holds and its design (the ledger):
+```bash
+node -e 'const r=require(process.env.HOME+"/.claude/anvi/hooks/structure-lock.js").registryInForce(); for (const e of r.packages||[]) console.log(e.dir+"\t"+e.design)'; echo "exit=$?"
+```
+Pick the row whose package is this checkout (or the same package in this worktree:
+then use this worktree's path for `--package`). Call them `{PACKAGE}` and `{DESIGN}`.
+The placement check (#648) is then:
+```bash
+node "$HOME/.claude/anvi/scripts/ownership-index.js" --package {PACKAGE} --design {DESIGN} \
+  --project {STORE_PROJECT} --plan {PLAN.md path}; echo "exit=$?"
+```
+`{STORE_PROJECT}` is the store project's name (its settings hold the placer's floor).
+Exit 0 confirmed · 1 refused · 3 not checked · 2 NOT MEASURED. **No registered package
+here** means the table cannot be checked against the code: say so to the user, never
+report it as confirmed. Pass the command (or the reason it could not run) to the checker.
+
 Spawn checker with cognitive dimensions:
 ```
 Agent(
@@ -211,6 +232,8 @@ Agent(
   D. Observation testability — are all criteria verifiable by direct observation?
   E. Ownership clarity — is data ownership unambiguous for all state?
   F. UX precedent — do features follow reference system UX or justify deviation?
+  G. Placement — run `{PLACEMENT COMMAND}` and judge by its exit code (your agent
+     file's dimension G); or, if it could not run: {WHY}
   </cognitive_dimensions>
 
   <files_to_read>
@@ -259,6 +282,7 @@ Present options:
 - [ ] Planner received design lens context + the boundary entries for `{BOUNDARY_IDS}`
 - [ ] The user was told the delivered / withheld / coverage counts (zero included)
 - [ ] Plan checked with cognitive dimensions A-F (unless --skip-check)
+- [ ] The Placement table was checked (`--plan` exit code told to the user), or why it could not be
 - [ ] Requirements coverage verified
 - [ ] Plan committed
 - [ ] No Sanskrit terms in user-facing output

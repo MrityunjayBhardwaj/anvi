@@ -1637,6 +1637,20 @@ loosened until it stops firing guards nothing.
   built-in module (`fs`, `path`) and code in no component are listed and never a home. The
   summary prints each kind's second homes against its denominator, zero included. It reads; it
   rules and refuses nothing. It does not read PLACE, so the hold (#795) does not apply.
+- **A plan places each job before it names a file (#648).** `/anvi:plan-phase` has the planner
+  write a **Placement** table (job · verdict · home · touches · reason): one verdict per job,
+  `extend` or `reuse` an existing `<file>#<name>`, or `new` in a named component. The plan checker
+  runs `scripts/ownership-index.js --plan <PLAN.md>`, which confirms each row against the
+  project's own type checker and the design's ledger (`scripts/plan-placement.js`): the symbol
+  must be a top-level function, export or module state of that file; a `new` home must be a
+  component; `extend` and `new` must give a reason; and for every touched resource whose ledger
+  row has an owner (the home symbol's own row included), the home must sit in that owner, or the
+  row is refused naming it. Each row reads CONFIRMED, REFUSED, or NOT CHECKED (a file not in the
+  program, a member name: could not look, never confirmed). Exit 0 confirmed, 1 refused (a
+  missing table too, with its shape printed), 3 not checked, 2 NOT MEASURED. Built against the
+  ledger, not gated on the placer (owner's ruling 2026-12-19): the per-job candidates read PLACE,
+  so below the leave-one-out floor every row says HELD with k of n and the floor (#795), and
+  above it each row's touched resources are placed as a reading that refuses nothing.
 - **Runtime co-execution verifies a plan; it never refuses an edit (#713).**
   `node scripts/coexecution.js --coverage <dir> --source-root <dir> --graph <g> --design <d>
   --project <name> [--pair <A>,<B>] [--plan <plan.json>]` reads per-test coverage (produced by
