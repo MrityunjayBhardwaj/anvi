@@ -51,7 +51,20 @@
 // floor (#795): each row says HELD with k of n and the floor, never "no candidate". When the floor
 // is met they come back on their own: the row's touched resources are placed (scripts/place.js)
 // and the outcome printed beside the plan's own home. A candidate is a reading; it refuses nothing.
+//
+// THE PLAN IN FORCE (#649). `ownership-index.js --plan` records, per session, the plan it checked:
+// its path, the package, and the placer's gate (k of n, the floor). The edit hook
+// (structure-guard-hook.js) reads that record and re-reads the plan's table from the file on every
+// edit, so adding a row turns the notice off at once; the record says which plan, never which rows.
+// A session with no record has no plan in force, and the notice is silent. The hook says ONE line,
+// never a refusal, for an export an edit adds that no row places:
+//   placed by a row     extend / reuse naming <the file>#<the name>, or a new row whose component is
+//                       the file's component (a new home names its area, not its file)
+//   a new file          placed by any row whose home is in that file, or a new row in its component
 'use strict';
+
+const fs = require('fs');
+const path = require('path');
 
 const VERDICTS = ['extend', 'reuse', 'new'];
 const COLUMNS = ['job', 'verdict', 'home', 'touches', 'reason'];
@@ -194,4 +207,39 @@ function planLines(res, { file, candidates }) {
   return out;
 }
 
-module.exports = { parseTable, checkRow, checkPlan, planLines, SHAPE, VERDICTS, COLUMNS };
+// ── the plan in force for a session (#649) ──────────────────────────────────────────────────
+const PLAN_DIR = 'placement-plans';
+const planRecordPath = (stateDir, sid) => path.join(stateDir, PLAN_DIR, String(sid).replace(/[^A-Za-z0-9_.-]/g, '_') + '.json');
+function recordPlan(stateDir, sid, rec) {
+  const file = planRecordPath(stateDir, sid);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(rec, null, 1) + '\n');
+  fs.renameSync(tmp, file);
+  return file;
+}
+// null: no plan in force for the session. { record, rows } or { record, problem }: a plan is in
+// force, and its table was read from the file now, or could not be (said, never silence).
+function planInForce(stateDir, sid, readFile = f => fs.readFileSync(f, 'utf8')) {
+  if (!sid) return null;
+  let record;
+  try { record = JSON.parse(readFile(planRecordPath(stateDir, sid))); } catch { return null; }
+  if (!record || typeof record.plan !== 'string') return null;
+  let text;
+  try { text = readFile(record.plan); } catch (e) { return { record, problem: `the plan ${record.plan} cannot be read: ${e.message}` }; }
+  const t = parseTable(text);
+  return t.problem ? { record, problem: `${t.problem} (${record.plan})` } : { record, rows: t.rows };
+}
+// Which of the names an edit adds to `rel` no row places; `isNew` adds the file itself (name null)
+// when no row places anything in it. `component` is the file's component (undefined: none).
+function unplaced(rows, { rel, component, added, isNew }) {
+  const live = rows.filter(r => VERDICTS.includes(String(r.verdict).toLowerCase()));
+  const verdict = r => String(r.verdict).toLowerCase();
+  const newHere = component !== undefined && live.some(r => verdict(r) === 'new' && r.home === component);
+  const names = new Set(live.filter(r => verdict(r) !== 'new' && r.home.startsWith(rel + '#')).map(r => r.home.slice(rel.length + 1)));
+  const out = added.filter(n => !newHere && !names.has(n)).map(name => ({ name }));
+  if (isNew && !added.length && !newHere && !names.size) out.push({ name: null });
+  return out;
+}
+
+module.exports = { parseTable, checkRow, checkPlan, planLines, SHAPE, VERDICTS, COLUMNS, planRecordPath, recordPlan, planInForce, unplaced };

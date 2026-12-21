@@ -88,7 +88,7 @@ console.log('\nTHE EXTRACTOR ON REAL SOURCE — run when STRUCTURE_TS_FROM names
     ].join('\n') + '\n');
     put('src/visualEdit/types.d.ts', 'export declare function noteToMidi(n: string): number\nexport class Ghost {}\nexport const ghostFn: () => void\n');
     const ex = S.tsExtractor(P);
-    ok(!ex.notMeasured && /\+defines$/.test(ex.id), `the extractor id names that it reads definitions (${ex.id || ex.notMeasured})`);
+    ok(!ex.notMeasured && /\+defines\b/.test(ex.id), `the extractor id names that it reads definitions (${ex.id || ex.notMeasured})`);
     const defs = rel => ex.edges(rel, fs.readFileSync(path.join(P, rel), 'utf8')).defines;
     ok(defs('src/engine/midi.ts').join() === 'midiToNote,noteToMidi', `a function and an arrow are definitions; a constant is not (${defs('src/engine/midi.ts').join(', ')})`);
     ok(defs('src/codeView/editorRegistry.ts').join() === 'EditorHost,registerEditor', `a class and a function are; the registry Map itself is not (${defs('src/codeView/editorRegistry.ts').join(', ')})`);

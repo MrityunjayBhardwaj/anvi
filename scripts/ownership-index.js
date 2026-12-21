@@ -62,9 +62,11 @@
 //     [--leave-one-out]                        each ruled job held out and placed; recovery k of n against the
 //                                              ruled floor, "underpowered, k of n" below its minimum job count
 //     [--blend]                                each pair of nearest owners: a blended task must answer "split"
-//     [--plan <PLAN.md>]                       check the plan's placement table (#648, scripts/plan-placement.js):
+//     [--plan <PLAN.md>]                       check the plan's placement table (#648, hooks/plan-placement.js):
 //                                              each job's verdict and home confirmed against the code and the
-//                                              ledger; per-job candidates HELD below the leave-one-out floor
+//                                              ledger; per-job candidates HELD below the leave-one-out floor. Records the
+//                                              plan as the session's plan in force (#649), keyed by --session, else
+//                                              CLAUDE_CODE_SESSION_ID; the edit hook reads it (hooks/plan-placement.js)
 //   A design carrying "scratch": "<why>" holds rows that are NOT rulings; every line printed says so.
 //   Signature vectors are built in scripts/signature-vectors.js from this index; see its header.
 //     [--json <out.json>]                      the whole index, with a `ledgerFacts` section (below)
@@ -101,12 +103,12 @@ const S = require('../hooks/structure-graph.js');
 const PS = require('./project-settings.js');
 const SV = require('./signature-vectors.js');
 const PL = require('./place.js');
-const PP = require('./plan-placement.js');
+const PP = require('../hooks/plan-placement.js');
 
 const MUTATORS = new Set(['set', 'delete', 'add', 'clear', 'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 const CONTAINERS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Array']);
 const REPEATABLE = new Set(['load', 'state', 'define', 'callers', 'signatures', 'syntax', 'task-resources', 'task-files']);
-const FLAGS = new Set(['design', 'package', 'typescript', 'load', 'state', 'define', 'callers', 'findings', 'refresh', 'json', 'signatures', 'placement-reading', 'project', 'settings', 'syntax', 'owners', 'plan',
+const FLAGS = new Set(['design', 'package', 'typescript', 'load', 'state', 'define', 'callers', 'findings', 'refresh', 'json', 'signatures', 'placement-reading', 'project', 'settings', 'syntax', 'owners', 'plan', 'session',
   'task', 'task-resources', 'task-files', 'leave-one-out', 'blend']);
 const BOOLEAN = new Set(['findings', 'placement-reading', 'leave-one-out', 'blend']);
 
@@ -864,11 +866,11 @@ function placeReport({ print, sig, design, settings, task, args, json, weights, 
   }
 }
 
-// THE PLAN CHECK (#648): the table and its judgement are scripts/plan-placement.js; this supplies the
+// THE PLAN CHECK (#648): the table and its judgement are hooks/plan-placement.js; this supplies the
 // code (the index) and the gate. A symbol is found when the file defines it as a top-level function, a
 // module state, or an export (a re-export says where it is declared). Candidates are HELD below the
 // leave-one-out floor (#795); above it, a row's touched resources are placed, as a reading.
-function planReport({ print, ix, sig, design, settings, planText, file, json, weights }) {
+function planReport({ print, ix, sig, design, settings, planText, file, json, weights, session, pkgDir }) {
   const t0 = Date.now();
   const inProgram = new Set(ix.files.map(sf => ix.relOf(sf.fileName)));
   const look = {
@@ -898,6 +900,15 @@ function planReport({ print, ix, sig, design, settings, planText, file, json, we
   for (const l of PP.planLines(res, { file, candidates })) print(l);
   print(`  candidates: ${gate.open ? `the proposer meets its floor (leave-one-out ${gate.line}); each row's touched resources are placed, as a reading` : PL.describe(PL.held(gate))}`);
   print(`  the check took ${ms} ms after the index was built`);
+  // The plan in force for the session (#649): the edit hook reads which plan, and the gate, from here.
+  if (!session) print('  plan in force: NOT RECORDED — no session (pass --session, or run inside a Claude Code session); the edit hook will not read this plan');
+  else {
+    try {
+      const at = PP.recordPlan(require('../hooks/structure-guard-hook.js').STATE_DIR, session, { version: 1, session, plan: path.resolve(file), package: fs.realpathSync(pkgDir),
+        designId: R.designId(design), checkedAt: new Date().toISOString(), status: res.status, gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict, line: gate.line } });
+      print(`  plan in force: recorded for session ${session} (${at}); an edit adding an export no row places is told, never refused`);
+    } catch (e) { print(`  plan in force: NOT RECORDED — ${e.message}`); }
+  }
   json.plan = { file, status: res.status, problem: res.problem || null, gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict }, ms,
     rows: res.rows.map(r => ({ line: r.line, job: r.job, verdict: r.verdict, home: r.home, homeComponent: r.homeComponent, touches: r.touches, status: r.status, refusals: r.refusals, notChecked: r.notChecked, ledger: r.ledger })) };
   return res.status === 'CONFIRMED' ? 0 : res.status === 'REFUSED' ? 1 : 3;
@@ -1234,7 +1245,7 @@ function main(argv) {
       json.signatures.readingSummary.disagree = disagree.length; json.signatures.readingSummary.featured2 = featured.length;
     }
     if (wantPlace) placeReport({ print, sig, design, settings, task, args, json, weights, band, opt });
-    if (planText !== null) planExit = planReport({ print, ix, sig, design, settings, planText, file: args.plan, json, weights });
+    if (planText !== null) planExit = planReport({ print, ix, sig, design, settings, planText, file: args.plan, json, weights, session: args.session || process.env.CLAUDE_CODE_SESSION_ID || null, pkgDir });
   }
 
   print('');

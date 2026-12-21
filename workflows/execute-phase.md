@@ -95,6 +95,19 @@ node "$CLI_PATH" phase-plan-index "${PHASE}"
 Group plans by wave number. Plans in the same wave can run in parallel.
 </step>
 
+<step name="plan_in_force">
+Put the plan's Placement table in force for this session (#649), so an edit that adds an export
+no row places is told at once. It re-checks the table against the code as it is now:
+```bash
+node "$HOME/.claude/anvi/scripts/ownership-index.js" --package {PACKAGE} --design {DESIGN} \
+  --project {STORE_PROJECT} --plan {PLAN.md path}; echo "exit=$?"
+```
+`{PACKAGE}` and `{DESIGN}` come from the structure guard's registry, as in plan-phase's
+plan_check step. The output's `plan in force:` line must say `recorded`; tell the user if it says
+NOT RECORDED or the run exits 2. With no registered package here, no notice can be given: say so.
+With several plans, the last one checked is in force.
+</step>
+
 <step name="execute_waves">
 For each wave:
 

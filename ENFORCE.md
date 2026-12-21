@@ -1641,7 +1641,7 @@ loosened until it stops firing guards nothing.
   write a **Placement** table (job · verdict · home · touches · reason): one verdict per job,
   `extend` or `reuse` an existing `<file>#<name>`, or `new` in a named component. The plan checker
   runs `scripts/ownership-index.js --plan <PLAN.md>`, which confirms each row against the
-  project's own type checker and the design's ledger (`scripts/plan-placement.js`): the symbol
+  project's own type checker and the design's ledger (`hooks/plan-placement.js`): the symbol
   must be a top-level function, export or module state of that file; a `new` home must be a
   component; `extend` and `new` must give a reason; and for every touched resource whose ledger
   row has an owner (the home symbol's own row included), the home must sit in that owner, or the
@@ -1651,6 +1651,20 @@ loosened until it stops firing guards nothing.
   ledger, not gated on the placer (owner's ruling 2026-12-19): the per-job candidates read PLACE,
   so below the leave-one-out floor every row says HELD with k of n and the floor (#795), and
   above it each row's touched resources are placed as a reading that refuses nothing.
+- **An export the plan did not place is told, never refused (#649).** `ownership-index.js --plan`
+  records the checked plan as the session's plan in force (keyed by `--session`, else
+  `CLAUDE_CODE_SESSION_ID`, with the placer's gate). On an allowed edit in that package, the edit
+  hook re-reads the plan's table from the file and says one line, "NOT IN THE PLAN (a notice, not a
+  refusal)", for each export the edit adds that no row places. A row places an export when it
+  names that `<file>#<name>` (extend or reuse), or is a `new` row in the file's component. A new
+  file that no row places anything in is told as a file. The candidate home is HELD with k of n and the floor while the placer is
+  below it (#795). Exports are read by the graph extractor (`exportsOf`, cache format 5): values a
+  file declares itself, ESM or CommonJS, never types or re-exports. Silent with no plan in force,
+  for another package's plan, on a refused edit, and for an export already on disk. Once per
+  session per file and name. Every fire is a row in `placement-notices.jsonl`, and
+  `hot-paths.js wrong-fire --kind placement` records a wrong one beside it. Could not look (no
+  exports read, a table that cannot be read) is NOT MEASURED, never "placed". Edits through the
+  shell are not looked at.
 - **Runtime co-execution verifies a plan; it never refuses an edit (#713).**
   `node scripts/coexecution.js --coverage <dir> --source-root <dir> --graph <g> --design <d>
   --project <name> [--pair <A>,<B>] [--plan <plan.json>]` reads per-test coverage (produced by
