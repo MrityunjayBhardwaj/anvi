@@ -208,7 +208,8 @@ node "$HOME/.claude/anvi/scripts/ownership-index.js" --package {PACKAGE} --desig
   --project {STORE_PROJECT} --plan {PLAN.md path}; echo "exit=$?"
 ```
 `{STORE_PROJECT}` is the store project's name (its settings hold the placer's floor).
-Exit 0 confirmed · 1 refused · 3 not checked · 2 NOT MEASURED. **No registered package
+Exit 0 confirmed · 1 refused · 3 not checked · 2 NOT MEASURED. The run also records the plan as
+this session's plan in force (#649); execute-phase records it again in the session that edits. **No registered package
 here** means the table cannot be checked against the code: say so to the user, never
 report it as confirmed. Pass the command (or the reason it could not run) to the checker.
 

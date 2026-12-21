@@ -406,6 +406,57 @@ function recordDupFires(stateDir, pkgDir, sessionId, rel, dups) {
   fs.appendFileSync(file, dups.map(d => JSON.stringify({ ts, kind: 'fired', package: pkgDir, file: rel, name: d.name, homes: d.homes.map(h => h.file), session: sessionId || null })).join('\n') + '\n');
 }
 
+// AN EXPORT THE PLAN DID NOT PLACE (#649): told, never refused. The plan in force is the one the
+// session last checked with `ownership-index.js --plan` (hooks/plan-placement.js); its table is
+// re-read from the file on every edit, so adding the row turns the notice off at once. Silent with no
+// plan in force. Once per session per file and name. Could not look (no exports in the graph, a table
+// that cannot be read) is said once, never read as "placed". A reader who finds a notice wrong records
+// it (`hot-paths.js wrong-fire --kind placement`), so wrong fires are counted beside fires.
+const PLACEMENT_LOG = 'placement-notices.jsonl';
+function placementNoticeKind(plan, rel, name) {
+  return 'plan-' + crypto.createHash('sha1').update(`${plan}|${rel}#${name === null ? '(file)' : name}`).digest('hex').slice(0, 12);
+}
+function placementNoticeText(pkgName, rel, component, u, record, pkgDir) {
+  const where = `${rel}${component ? ` (${component})` : ''}`;
+  const g = record.gate || {};
+  const candidate = g.open
+    ? `the placer meets its floor (leave-one-out ${g.line}): ask it where this belongs with node ${path.join(__dirname, '..', 'scripts', 'ownership-index.js')} --plan … --task-files ${rel}`
+    : `a candidate home is HELD — leave-one-out ${g.line || 'not recorded'}; none is offered until it meets the floor (#795)`;
+  const what = u.name === null ? `this edit creates ${where}, and no row of the plan's placement table places anything in it`
+    : `this edit adds the export ${u.name} to ${where}, and the plan's placement table does not place it`;
+  return `structure guard: NOT IN THE PLAN (a notice, not a refusal) — ${pkgName}: ${what} (${record.plan}). ` +
+    `Add it to the table with a reason, or move it into the home the table gives its job. ${candidate[0].toUpperCase()}${candidate.slice(1)}. ` +
+    `If this notice is wrong for the edit, record it: node ${HOT_TOOL} wrong-fire --kind placement --package ${pkgDir} --file ${rel}${u.name === null ? '' : ` --name ${u.name}`} --reason "<why>"`;
+}
+function recordPlacementFires(stateDir, pkgDir, sessionId, rel, plan, items) {
+  if (!items || !items.length) return;
+  fs.mkdirSync(stateDir, { recursive: true });
+  const ts = new Date().toISOString();
+  fs.appendFileSync(path.join(stateDir, PLACEMENT_LOG), items.map(u => JSON.stringify({ ts, kind: 'fired', package: pkgDir, file: rel, name: u.name, plan, session: sessionId || null })).join('\n') + '\n');
+}
+// What the plan in force says about this edit: { notices, unplaced, plan } — empty when no plan is in
+// force, or the plan is another package's.
+function placementRead({ PP, stateDir, sessionId, owner, home, pkgName, design, graph, rel, readFile, R }) {
+  const t0 = Date.now();
+  const none = { notices: [], unplaced: [], plan: null, ms: 0 };
+  const inForce = PP.planInForce(stateDir, sessionId, readFile);
+  if (!inForce) return none;
+  const real = p => { try { return fs.realpathSync(p); } catch { return p; } };
+  const pkgs = new Set([real(owner.dir), real(owner.entry.dir)]);
+  if (!pkgs.has(real(inForce.record.package))) return none;
+  const plan = inForce.record.plan;
+  const tag = 'plan-unread-' + crypto.createHash('sha1').update(`${plan}|${home}`).digest('hex').slice(0, 10);
+  if (inForce.problem) return { ...none, plan, ms: Date.now() - t0, notices: [[tag, `structure guard: NOT MEASURED in ${pkgName} — the session's plan in force: ${inForce.problem}. An export the plan does not place is not being looked for; that is not "placed".`]] };
+  if (!(graph.exported instanceof Map) || (!graph.proposedIsNew && !(graph.exportedBefore instanceof Set)))
+    return { ...none, plan, ms: Date.now() - t0, notices: [[tag, `structure guard: NOT MEASURED in ${pkgName} — the graph carries no exports (an extractor that does not read them), so an export the plan does not place is not being looked for; that is not "placed".`]] };
+  const before = graph.proposedIsNew ? new Set() : graph.exportedBefore;
+  const added = [...(graph.exported.get(rel) || [])].filter(n => !before.has(n)).sort();
+  const component = R.componentOf(design, design.root ? String(design.root).replace(/\/+$/, '') + '/' : '')(rel);
+  const unplaced = PP.unplaced(inForce.rows, { rel, component, added, isNew: !!graph.proposedIsNew });
+  return { plan, unplaced, ms: Date.now() - t0,
+    notices: unplaced.map(u => [placementNoticeKind(plan, rel, u.name), placementNoticeText(pkgName, rel, component, u, inForce.record, home)]) };
+}
+
 // Every tool in the registered matcher is in exactly one of these; a test derives the matcher
 // from the registrar and asserts it, so the two lists cannot drift apart in silence (#533).
 const JUDGED_TOOLS = ['Write', 'Edit'];
@@ -549,8 +600,11 @@ function evaluate(payload, deps) {
   const dupNotices = dupRead.notMeasured
     ? [['dup-unread-' + crypto.createHash('sha1').update(home).digest('hex').slice(0, 8), `structure guard: NOT MEASURED in ${pkgName} — duplicate definitions: ${dupRead.notMeasured}. A copied function is not being looked for; that is not "no copy".`]]
     : dups.map(d => [dupNoticeKind(owner.rel, d.name), dupNoticeText(pkgName, owner.rel, d, home)]);
+  // An export this edit adds that the plan in force does not place (#649): told, never refused.
+  const placement = placementRead({ PP: deps.placement || require('./plan-placement.js'), stateDir, sessionId: payload.session_id, owner, home, pkgName, design,
+    graph: built.graph, rel: owner.rel, readFile, R });
   if (!fresh.length) return { decision: 'allow', why: 'nothing new starts in this file', examined, elsewhere, fixed, onDisk, unbaselinedNotice, proposed, hot, hotNotices, hotPackage: home,
-    dups, dupNotices, dupRel: owner.rel,
+    dups, dupNotices, dupRel: owner.rel, placement,
     // Keyed by file, rule and member names — not by line, so an edit that only moves lines is not told again.
     symbolNotice, symbolKind: symbolNotice ? 'symbols-' + crypto.createHash('sha1').update([owner.rel,
       ...['door', 'reads'].filter(r => ledger[r].notMeasured), ...[...new Set(anyReceivers.map(c => c.member))].sort()].join('|')).digest('hex').slice(0, 12) : null,
@@ -910,7 +964,7 @@ function noticesOnce(sessionId, notices, stateDir, event = 'PreToolUse') {
   return due.map(([kind]) => kind);
 }
 
-module.exports = { stored, gitRootOf, cacheFor, baselineCommand, claimOnce, realNear, checkoutOf, checkoutMatch, packageFor, proposedContent, refusalText, evaluate, unmappedKind, hotNoticeKind, hotNoticeText, hotAdviceText, recordHotFires, dupNoticeKind, dupNoticeText, recordDupFires, JUDGED_TOOLS, UNJUDGED_TOOLS, noticeOnce, noticesOnce, pruneNotices, recordFailure,
+module.exports = { stored, gitRootOf, cacheFor, baselineCommand, claimOnce, realNear, checkoutOf, checkoutMatch, packageFor, proposedContent, refusalText, evaluate, unmappedKind, hotNoticeKind, hotNoticeText, hotAdviceText, recordHotFires, dupNoticeKind, dupNoticeText, recordDupFires, placementNoticeKind, placementNoticeText, recordPlacementFires, placementRead, PLACEMENT_LOG, JUDGED_TOOLS, UNJUDGED_TOOLS, noticeOnce, noticesOnce, pruneNotices, recordFailure,
   shadowCheck, shadowLogPath, recordShadow, checkVersion, runCheck, checkFileRefusal, reachRefusal, goPath, liveGo, recordGo, CHECK_MODES, GO_TTL_MS, REGISTRY, STATE_DIR,
   registryInForce: LOCK.registryInForce, LOCKED: LOCK.LOCKED, NOTICE_TTL_MS, LOG_MAX_BYTES, CHECK_TIMEOUT_MS, HOOK_BUDGET_MS, EXIT_MARGIN_MS, CHECK_MIN_MS };
 
@@ -986,7 +1040,8 @@ if (require.main === module) {
           : `structure guard: NOT MEASURED — ${result.why}. Edits there are not being checked this session.`]);
       if (result.decision === 'allow')
         notices.push(['fixed', result.notice], ['landed', result.landedNotice], [result.unmappedKind, result.unmappedNotice], ['unbaselined', result.unbaselinedNotice],
-          [result.symbolKind, result.symbolNotice], [result.proposedKind, result.proposedNotice], ...(result.hotNotices || []), ...(result.dupNotices || []));
+          [result.symbolKind, result.symbolNotice], [result.proposedKind, result.proposedNotice], ...(result.hotNotices || []), ...(result.dupNotices || []),
+          ...((result.placement && result.placement.notices) || []));
       if (row && row.notice) notices.push([row.noticeKind, row.notice]);
       const due = noticesOnce(payload.session_id, notices.filter(([, t]) => t), STATE_DIR);
       // Only the hot rows actually told this time are fires: a marker already set means not told.
@@ -996,6 +1051,10 @@ if (require.main === module) {
       if (result.decision === 'allow' && result.dups && result.dups.length && due) try {
         recordDupFires(STATE_DIR, result.hotPackage, payload.session_id, result.dupRel, result.dups.filter(d => due.includes(dupNoticeKind(result.dupRel, d.name))));
       } catch (e) { try { recordFailure(LOG, `${new Date().toISOString()}\tduplicate fire not recorded: ${e && e.message}\n`); } catch { /* nothing more */ } }
+      const pl = result.decision === 'allow' && result.placement;
+      if (pl && pl.unplaced.length && due) try {
+        recordPlacementFires(STATE_DIR, result.hotPackage, payload.session_id, result.dupRel, pl.plan, pl.unplaced.filter(u => due.includes(placementNoticeKind(pl.plan, result.dupRel, u.name))));
+      } catch (e) { try { recordFailure(LOG, `${new Date().toISOString()}\tplacement fire not recorded: ${e && e.message}\n`); } catch { /* nothing more */ } }
       process.exit(0);
     } catch (e) {
       // Fail open on its own bugs — and record it, because a crash and "nothing to refuse"

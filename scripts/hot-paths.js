@@ -18,7 +18,8 @@
 //   budget    judge every manifest row that has a budget against a snapshot. The control is the
 //             same edge before the change (--before). Prints the manifest's id beside every figure.
 //   wrong-fire  record that a hot-path notice (or, with --kind duplicate, a duplicate-definition
-//             notice, #794) was wrong for an edit, so wrong fires are counted beside fires (the
+//             notice, #794; with --kind placement, a "not in the plan" notice, #649) was wrong
+//             for an edit, so wrong fires are counted beside fires (the
 //             guard records each fire in the same log).
 //
 // WHAT "ON THE CALL PATH" MEANS HERE, stated as the predicate it runs: starting from the named
@@ -42,6 +43,7 @@
 //        [--state-dir <dir>] [--package <dir>]
 //   node scripts/hot-paths.js wrong-fire --package <dir> --from <file> --to <file> --reason "<why>" [--state-dir <dir>]
 //   node scripts/hot-paths.js wrong-fire --kind duplicate --package <dir> --file <file> --name <name> --reason "<why>" [--state-dir <dir>]
+//   node scripts/hot-paths.js wrong-fire --kind placement --package <dir> --file <file> [--name <name>] --reason "<why>" [--state-dir <dir>]
 //
 // Exit (budget): 0 every budgeted row read and within budget · 1 a row over budget · 3 NOT
 //   MEASURED: a row the snapshot cannot answer, no row with a budget, a snapshot from a disabled
@@ -187,9 +189,20 @@ function budget(args, print) {
 // `--kind duplicate` (#794): the guard's duplicate-definition notice, counted in its own log the
 // same way — one command records a wrong fire for either notice the guard gives.
 const DUP_LOG_NAME = 'duplicate-notices.jsonl';
+// `--kind placement` (#649): the guard's "not in the plan" notice; --name is absent for a new file.
+const PLACEMENT_LOG_NAME = 'placement-notices.jsonl';
 function wrongFire(args, print) {
   const kind = args.kind === undefined ? 'hot-path' : String(args.kind);
-  if (kind !== 'hot-path' && kind !== 'duplicate') stop(`usage: wrong-fire --kind hot-path|duplicate … (got --kind ${JSON.stringify(kind)})`);
+  if (kind !== 'hot-path' && kind !== 'duplicate' && kind !== 'placement') stop(`usage: wrong-fire --kind hot-path|duplicate|placement … (got --kind ${JSON.stringify(kind)})`);
+  if (kind === 'placement') {
+    for (const k of ['package', 'file', 'reason']) if (!args[k] || !String(args[k]).trim()) stop(`usage: wrong-fire --kind placement --package <dir> --file <file> [--name <name>] --reason "<why>" (missing --${k})`);
+    const dir = args['state-dir'] || STATE_DIR;
+    fs.mkdirSync(dir, { recursive: true });
+    const row = { ts: new Date().toISOString(), kind: 'wrong', package: path.resolve(args.package), file: args.file, name: args.name || null, reason: args.reason };
+    fs.appendFileSync(path.join(dir, PLACEMENT_LOG_NAME), JSON.stringify(row) + '\n');
+    print(`hot-paths: recorded a wrong placement notice for ${args.name || 'the new file'} in ${args.file} in ${path.join(dir, PLACEMENT_LOG_NAME)}`);
+    return 0;
+  }
   if (kind === 'duplicate') {
     for (const k of ['package', 'file', 'name', 'reason']) if (!args[k] || !String(args[k]).trim()) stop(`usage: wrong-fire --kind duplicate --package <dir> --file <file> --name <name> --reason "<why>" (missing --${k})`);
     const dir = args['state-dir'] || STATE_DIR;

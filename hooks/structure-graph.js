@@ -153,6 +153,43 @@ function definitionsOf(ts, sf) {
   return [...out].sort();
 }
 
+// The names a file EXPORTS as values it declares itself (#649): an exported function, class,
+// variable or enum; `export { a, b as c }` of the file's own bindings (the exported name); a named
+// `export default function f` / `class C` (f, C); in CommonJS, `module.exports = { a, b: …, c() {} }`
+// (its keys) and `module.exports.x =` / `exports.x =` (x). A type, an interface, an ambient
+// declaration and a re-export (`export … from`) are not counted: a type carries no value, and a
+// re-export forwards another file's symbol. An anonymous default export is "default". Read from
+// the syntax alone, once per file, into the graph cache, like `defines`.
+function exportsOf(ts, sf) {
+  if (sf.isDeclarationFile) return [];
+  const has = (n, k) => !!(ts.getCombinedModifierFlags(n) & k);
+  const exported = n => has(n, ts.ModifierFlags.Export) && !has(n, ts.ModifierFlags.Ambient);
+  const out = new Set();
+  const bindingNames = (name, into) => {
+    if (ts.isIdentifier(name)) into.add(name.text);
+    else for (const el of name.elements || []) if (el && el.name) bindingNames(el.name, into);
+  };
+  const isExportsRef = e => (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.expression) && e.expression.text === 'module' && e.name.text === 'exports');
+  for (const st of sf.statements) {
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && exported(st)) {
+      if (st.name) out.add(st.name.text);
+      else if (has(st, ts.ModifierFlags.Default)) out.add('default');
+    } else if (ts.isVariableStatement(st) && exported(st)) {
+      for (const d of st.declarationList.declarations) bindingNames(d.name, out);
+    } else if (ts.isEnumDeclaration(st) && exported(st)) out.add(st.name.text);
+    else if (ts.isExportDeclaration(st) && !st.moduleSpecifier && !st.isTypeOnly && st.exportClause && ts.isNamedExports(st.exportClause)) {
+      for (const el of st.exportClause.elements) if (!el.isTypeOnly) out.add(el.name.text);
+    } else if (ts.isExportAssignment(st) && !st.isExportEquals) out.add('default');
+    else if (ts.isExpressionStatement(st) && ts.isBinaryExpression(st.expression) && st.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const { left, right } = st.expression;
+      if (isExportsRef(left) && ts.isObjectLiteralExpression(right)) {
+        for (const p of right.properties) if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))) out.add(p.name.text);
+      } else if (ts.isPropertyAccessExpression(left) && (isExportsRef(left.expression) || (ts.isIdentifier(left.expression) && left.expression.text === 'exports'))) out.add(left.name.text);
+    }
+  }
+  return [...out].sort();
+}
+
 function tsExtractor(pkgDir) {
   let tsPath;
   try { tsPath = require.resolve('typescript', { paths: [pkgDir] }); }
@@ -296,7 +333,7 @@ function tsExtractor(pkgDir) {
     const kind = m => m.use ? 'import' : m.reexport ? 'export' : null;
     return { edges: [...found].map(([target, e]) => [target, kind(e.run), kind(e.type)]),
              externals: [...bare].map(([spec, e]) => [spec, kind(e.run), kind(e.type), e.target]), unresolved, unresolvedTypes,
-             globals: [...new Set(globalAccessesOf(ts, sf).map(a => a.name))].sort(), defines: definitionsOf(ts, sf) };
+             globals: [...new Set(globalAccessesOf(ts, sf).map(a => a.name))].sort(), defines: definitionsOf(ts, sf), exports: exportsOf(ts, sf) };
   }
 
   // The id names what an edge carries: a cache written before edges carried "type-only" holds
@@ -306,7 +343,8 @@ function tsExtractor(pkgDir) {
   // declaration files were read must not read as "this package uses none of them". `+globals`
   // (#801): a cache written before global accesses were read must not read as "reads none".
   // `+defines` (#794): one written before definitions were read must not read as "defines none".
-  return { id: `typescript@${ts.version}+types+externals+forms+globals+defines`, configFiles: [...new Set(configFiles)], edges };
+  // `+exports` (#649): one written before exports were read must not read as "exports none".
+  return { id: `typescript@${ts.version}+types+externals+forms+globals+defines+exports`, configFiles: [...new Set(configFiles)], edges };
 }
 
 function loadExtractor(entry, pkgDir) {
@@ -324,10 +362,10 @@ function edgeKinds(edge) {
 }
 
 // The cache entry's shape. Bumped when an entry starts carrying something an older one lacks
-// (2: `externals`, #710; 3: `globals`, #801; 4: `defines`, #794): a named extractor's id need not change when the
+// (2: `externals`, #710; 3: `globals`, #801; 4: `defines`, #794; 5: `exports`, #649): a named extractor's id need not change when the
 // builder's does, so the format is in the key, and every older cache rebuilds instead of reading
 // as "none of those".
-const CACHE_FORMAT = 4;
+const CACHE_FORMAT = 5;
 
 const statOf = p => { try { const s = fs.statSync(p); return { mtimeMs: s.mtimeMs, size: s.size }; } catch { return null; } };
 
@@ -357,11 +395,12 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
 
   let extracted = 0, dirty = !cacheValid;
   const perFile = {};
-  const NONE = { edges: [], externals: [], unresolved: 0, unresolvedTypes: 0, globals: [], defines: [] };
+  const NONE = { edges: [], externals: [], unresolved: 0, unresolvedTypes: 0, globals: [], defines: [], exports: [] };
   // `globals` stays absent when an extractor does not read them (a named extractor), so the graph
   // can say it could not look rather than "no file reaches a global" (#801).
   const entry = got => ({ edges: got.edges || [], externals: got.externals || [], unresolved: got.unresolved || 0, unresolvedTypes: got.unresolvedTypes || 0,
-    ...(Array.isArray(got.globals) ? { globals: got.globals } : {}), ...(Array.isArray(got.defines) ? { defines: got.defines } : {}) });
+    ...(Array.isArray(got.globals) ? { globals: got.globals } : {}), ...(Array.isArray(got.defines) ? { defines: got.defines } : {}),
+    ...(Array.isArray(got.exports) ? { exports: got.exports } : {}) });
   for (const rel of files) {
     // The proposed file's DISK version is read too (from the cache when it is fresh): what the edit
     // adds is the proposed version less this one (#794). A new file has no disk version.
@@ -449,7 +488,14 @@ function buildGraph({ pkgDir, design, extractor, cachePath, proposed }) {
     ? new Map(records.filter(([, f]) => f.defines.length).map(([source, f]) => [source, new Set(f.defines)]))
     : null;
   graph.definedBefore = proposed ? (before && Array.isArray(before.defines) ? new Set(before.defines) : null) : undefined;
+  // Exported names per module (#649), the same way: `null` when any record lacks them, so the
+  // placement notice says it could not look. `exportedBefore`: the edited file's on disk (empty for a new file).
+  graph.exported = records.every(([, f]) => Array.isArray(f.exports))
+    ? new Map(records.filter(([, f]) => f.exports.length).map(([source, f]) => [source, new Set(f.exports)]))
+    : null;
+  graph.exportedBefore = proposed ? (before && Array.isArray(before.exports) ? new Set(before.exports) : null) : undefined;
+  graph.proposedIsNew = proposed ? isNew : undefined;
   return { graph, stats: { files: files.length, extracted, cacheValid, isNew: !!isNew, extractor: extractor.id } };
 }
 
-module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph, globalAccessesOf, definitionsOf, GLOBAL_OBJECTS };
+module.exports = { listCorpus, inCorpus, compiles, extracts, tsExtractor, loadExtractor, buildGraph, globalAccessesOf, definitionsOf, exportsOf, GLOBAL_OBJECTS };

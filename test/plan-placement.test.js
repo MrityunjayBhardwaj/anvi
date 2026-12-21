@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Test: a plan's placement table, checked against the code and the ledger (#648).
 //
-// The table and its judgement (scripts/plan-placement.js) run everywhere, on a stand-in for the
+// The table and its judgement (hooks/plan-placement.js) run everywhere, on a stand-in for the
 // code. The command (ownership-index.js --plan) needs the measured project's own TypeScript, which
 // anvi does not ship, so it runs only when STRUCTURE_TS_FROM names a directory TypeScript 5 resolves
 // from; without it the skip is counted and said, never a silent pass.
@@ -22,7 +22,7 @@ let pass = 0, fail = 0;
 const ok = (cond, msg) => cond ? (pass++, console.log(`  ✓ ${msg}`)) : (fail++, console.log(`  ✗ ${msg}`));
 
 const ROOT = path.join(__dirname, '..');
-const PP = require(path.join(ROOT, 'scripts', 'plan-placement.js'));
+const PP = require(path.join(ROOT, 'hooks', 'plan-placement.js'));
 const R = require(path.join(ROOT, 'hooks', 'structure-rules.js'));
 const TOOL = path.join(ROOT, 'scripts', 'ownership-index.js');
 const DIR = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'anvi-plan-placement-')));
