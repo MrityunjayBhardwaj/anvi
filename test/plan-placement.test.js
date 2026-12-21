@@ -48,8 +48,10 @@ console.log('\nTHE TABLE — runs everywhere:');
 
 // A stand-in for the code: two files in the program, one in engine, one in viz.
 const CODE = { 'src/engine/load.ts': { comp: 'engine', syms: { loadSound: 'a top-level function', cache: 'a module state' } },
-  'src/viz/draw.ts': { comp: 'viz', syms: { draw: 'an export' } } };
-const look = { inProgram: f => !!CODE[f], componentOf: f => CODE[f].comp, symbol: (f, n) => CODE[f].syms[n] ? { found: true, how: CODE[f].syms[n] } : { found: false } };
+  'src/viz/draw.ts': { comp: 'viz', syms: { draw: 'an export' } },
+  'src/viz/index.ts': { comp: 'viz', syms: { loadSound: 'a re-export' }, from: { loadSound: 'src/engine/load.ts' } } };
+const look = { inProgram: f => !!CODE[f], componentOf: f => CODE[f].comp,
+  symbol: (f, n) => CODE[f].syms[n] ? { found: true, how: CODE[f].syms[n], declaredIn: (CODE[f].from || {})[n] || f } : { found: false } };
 const lrow = (kind, owner) => ({ kind, reach: 'process', owner });
 const DESIGN = { components: { engine: {}, viz: {} }, resources: {
   snd: lrow('library', 'engine'), 'p5-*': null, p5: { ...lrow('library', 'viz'), packages: ['p5-*'] }, react: lrow('framework', null), loose: lrow('library', null),
@@ -68,6 +70,9 @@ console.log('\nTHE CHECK, ROW BY ROW — runs everywhere:');
   ok(c.status === 'NOT CHECKED' && !c.refusals.length && /not in the program/.test(c.notChecked.join()), `a file not in the program: NOT CHECKED, not refused (${c.status})`);
   const c2 = one('load a sound', 'reuse', 'src/engine/load.ts#Loader.run');
   ok(c2.status === 'NOT CHECKED' && /is a member/.test(c2.notChecked.join()), `a member name: NOT CHECKED (${c2.status})`);
+  const bar = one('load a sound', 'reuse', 'src/viz/index.ts#loadSound', 'snd');
+  ok(bar.status === 'CONFIRMED' && bar.homeComponent === 'engine' && /its home is src\/engine\/load\.ts, in engine/.test(bar.notes.join()),
+    `a name reused through a barrel in viz is homed where it is declared (engine), so engine's library confirms (${bar.status} ${bar.homeComponent})`);
   const d = one('load a sound', 'reuse', 'loadSound');
   ok(d.status === 'REFUSED' && /is not <file>#<name>/.test(d.refusals.join()), 'reuse with a bare name: REFUSED, the shape named');
 
@@ -126,6 +131,7 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
     q('src/engine/audio.ts', "import { samples } from 'snd';\nexport let loaded = 0;\nexport function loadSound(n: string) { loaded++; return samples(n); }\nexport const VOLUME = 1;\n");
     q('src/engine/decode.ts', "import { decode } from 'codec';\nexport function decodeSound(b: ArrayBuffer) { return decode(helper(b)); }\nfunction helper(b: ArrayBuffer) { return b; }\n");
     q('src/viz/scope.ts', "import p5 from 'p5';\nexport function drawScopeSound() { return new p5(); }\n");
+    q('src/viz/index.ts', "export { loadSound } from '../engine/audio';\nexport { drawScopeSound } from './scope';\n");
     const lib = owner => ({ kind: 'library', reach: 'process', owner, verifiedBy: 'imports', enforcedBy: 'static-guard' });
     const job = (home, resources) => ({ home, resources, doors: [], reason: 'ownership', ruled: '2026-11-05' });
     const design = { root: 'src', components: { engine: { dirs: ['engine'], purpose: 'plays sound' }, viz: { dirs: ['viz'], purpose: 'draws' } }, allowed: [],
@@ -143,10 +149,12 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
       row('count loads', 'extend', 'src/engine/audio.ts#loaded', '', 'the counter lives with the loader'),
       row('read the volume', 'reuse', 'src/engine/audio.ts#VOLUME'),
       row('pass the bytes on', 'reuse', 'src/engine/decode.ts#helper'),
+      row('load through the barrel', 'reuse', 'src/viz/index.ts#loadSound', 'snd'),
       row('draw the wave', 'new', 'viz', 'p5', 'rejected src/viz/scope.ts#drawScopeSound (a scope, not a wave)'))), ['--settings', floor(0.8, 'f08.json')]);
-    ok(good.code === 0 && /5 jobs · 5 confirmed · 0 refused · 0 not checked/.test(good.out) && /verdict: CONFIRMED/.test(good.out),
+    ok(good.code === 0 && /6 jobs · 6 confirmed · 0 refused · 0 not checked/.test(good.out) && /verdict: CONFIRMED/.test(good.out),
       `a plan whose every row holds: exit 0, CONFIRMED (exit ${good.code})`);
-    ok(/loadSound found \(a top-level function\)/.test(good.out) && /loaded found \(a module state\)/.test(good.out) && /VOLUME found \(an export\)/.test(good.out) && /helper found \(a top-level function\)/.test(good.out),
+    ok(/loadSound found \(a top-level function\)/.test(good.out) && /loaded found \(a module state\)/.test(good.out) && /VOLUME found \(an export\)/.test(good.out) && /helper found \(a top-level function\)/.test(good.out) &&
+      /src\/viz\/index\.ts#loadSound found \(a re-export, declared in src\/engine\/audio\.ts\); its home is src\/engine\/audio\.ts, in engine/.test(good.out),
       'a function, a module state, an exported constant and an unexported function are each found by the type checker');
     ok(/candidates: HELD — leave-one-out \d+ of 3 = [\d.]+ — BELOW the floor 0\.8; no candidate is offered/.test(good.out) && !/no candidate"|NO CANDIDATE/.test(good.out),
       'below the floor every row says HELD with k of n and the floor, never "no candidate"');

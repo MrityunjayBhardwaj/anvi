@@ -39,7 +39,8 @@
 //   · new: the home is a component of the design
 //   · extend and new carry a reason
 //   · every touched id with a ledger row that has an owner: the home's component (the file's
-//     component for extend / reuse, the named area for new) IS that owner. A contradiction is
+//     component for extend / reuse — the declaring file's, when the file only re-exports the
+//     name — and the named area for new) IS that owner. A contradiction is
 //     refused, naming the owner. The home symbol itself counts as touched when it has a row.
 //     A row with no owner, a framework (owned by no one) and an id with no row are printed and
 //     confirm nothing; they are never refused.
@@ -98,7 +99,7 @@ function parseTable(text) {
   return { rows, line: i + 1 };
 }
 
-// One row judged. `look` reads the code: { inProgram(file), symbol(file, name) → { found, how },
+// One row judged. `look` reads the code: { inProgram(file), symbol(file, name) → { found, how, declaredIn },
 // componentOf(file) }. `design` gives the components and the ledger rows; `rowFor(resources, id)`
 // is the guard's own row lookup (a package's row by name or pattern).
 function checkRow(row, { look, design, rowFor }) {
@@ -128,7 +129,11 @@ function checkRow(row, { look, design, rowFor }) {
         else {
           const s = look.symbol(file, name);
           if (!s.found) refusals.push(`${file} defines no top-level function, export or module state named ${name}`);
-          else notes.push(`${homeId} found (${s.how}) in ${homeComponent === '(unmapped)' ? 'code that belongs to no component of the design' : homeComponent}`);
+          else if (s.declaredIn && s.declaredIn !== file && look.inProgram(s.declaredIn)) {
+            // A re-export (a barrel): the job's home is where the name is declared, not the file that forwards it.
+            homeComponent = look.componentOf(s.declaredIn);
+            notes.push(`${homeId} found (${s.how}); its home is ${s.declaredIn}, in ${homeComponent === '(unmapped)' ? 'code that belongs to no component of the design' : homeComponent}`);
+          } else notes.push(`${homeId} found (${s.how}) in ${homeComponent === '(unmapped)' ? 'code that belongs to no component of the design' : homeComponent}`);
         }
       }
     }

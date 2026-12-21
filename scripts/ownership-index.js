@@ -879,7 +879,7 @@ function planReport({ print, ix, sig, design, settings, planText, file, json, we
       if ((ix.definitions.get(name) || []).some(d => d.file === f && d.topLevel)) return { found: true, how: 'a top-level function' };
       const c = ix.callersOf(f);
       const e = c && !c.noModule && c.exports.find(x => x.name === name);
-      if (e) return { found: true, how: e.declaredIn && e.declaredIn !== f ? `an export, declared in ${e.declaredIn}` : 'an export' };
+      if (e) return { found: true, how: e.declaredIn && e.declaredIn !== f ? `a re-export, declared in ${e.declaredIn}` : 'an export', declaredIn: e.declaredIn || null };
       return { found: false };
     },
   };
