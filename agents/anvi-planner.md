@@ -143,6 +143,39 @@ If CONTEXT.md exists with locked decisions (D-01, D-02, etc.):
 - If a locked decision conflicts with a technical constraint: document the tension, implement the decision, note the tradeoff.
 </context_fidelity>
 
+<placement>
+**Jobs before files.** Before naming any file, rewrite the phase as jobs: verbs over the project's
+own nouns. "Add CSV export" becomes: serialise records of type X · choose a format · write a file
+through the export path · expose an action. Then find each job's home by searching the code (who
+already does this? who owns what it touches?), and give it exactly one verdict:
+
+| verdict | meaning | home | reason |
+|---|---|---|---|
+| extend | add to an existing symbol | `<file>#<name>` | why that symbol owns this job (required) |
+| reuse | call an existing symbol | `<file>#<name>` | optional |
+| new | found a new home | the component it sits in | the candidates you rejected and why (required) |
+
+Put the table in PLAN.md under a heading named **Placement**, one row per job, with these columns:
+
+```markdown
+## Placement
+
+| job | verdict | home | touches | reason |
+|-----|---------|------|---------|--------|
+| serialise records of type X | reuse | src/records/serialise.ts#serialise | - | |
+| write the file | extend | src/export/out.ts#writeOut | fs | the export path writes every file |
+| expose the action | new | ui | - | rejected src/ui/menu.ts#items (menus only, no actions) |
+```
+
+- `home` paths are relative to the package; the name is a top-level function, export or module state.
+- `touches` lists the ledger resources the job touches (a library, a state `<file>#<name>`, a syntax
+  row `<pkg>#<member>`, a registry or door id), comma-separated, `-` for none. Where the project's
+  ledger names an owner for one, the home must sit in that owner: the plan checker refuses it otherwise.
+- The checker confirms each row against the code and the ledger (`ownership-index.js --plan`). A
+  "new" or "extend" with no reason is refused. Ranked candidates per job are held until the placer
+  meets its floor; do not wait for them, search.
+</placement>
+
 <plan_structure>
 Follow GSD's PLAN.md format exactly (frontmatter, objective, context, tasks, verification).
 Plans must be compatible with both anvi-executor and gsd-executor agents.
@@ -188,6 +221,7 @@ Same as GSD planner:
 <success_criteria>
 - [ ] Design lens applied before plan creation
 - [ ] Every task has ownership, lifecycle, and pre-mortem statements
+- [ ] A Placement table names every job's verdict and home before any file is named
 - [ ] All CONTEXT.md decisions honored verbatim
 - [ ] Tasks are specific enough for executor (not vague)
 - [ ] Wave dependencies are acyclic

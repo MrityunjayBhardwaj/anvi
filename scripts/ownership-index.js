@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // ownership-index.js — who loads, writes, defines and calls what, resolved by the project's own
-// type checker (#647, spike). A plan-time tool: no hook runs it, nothing is refused on it.
+// type checker (#647, spike). A plan-time tool: no hook runs it, and no edit is refused on it (--plan
+// refuses a plan's placement table, at plan time, before any file is written).
 //
 // WHAT IT IS FOR. The import graph says which component imports a library; it cannot say who
 // LOADS sounds, who WRITES a piece of module state, or who CALLS a registry's register door. Those
@@ -61,6 +62,9 @@
 //     [--leave-one-out]                        each ruled job held out and placed; recovery k of n against the
 //                                              ruled floor, "underpowered, k of n" below its minimum job count
 //     [--blend]                                each pair of nearest owners: a blended task must answer "split"
+//     [--plan <PLAN.md>]                       check the plan's placement table (#648, scripts/plan-placement.js):
+//                                              each job's verdict and home confirmed against the code and the
+//                                              ledger; per-job candidates HELD below the leave-one-out floor
 //   A design carrying "scratch": "<why>" holds rows that are NOT rulings; every line printed says so.
 //   Signature vectors are built in scripts/signature-vectors.js from this index; see its header.
 //     [--json <out.json>]                      the whole index, with a `ledgerFacts` section (below)
@@ -84,7 +88,8 @@
 //               eachDirect): lib:/member: of a package, writes:/reads: of a module state. The
 //               coupling table reads its smells from these (#722).
 //
-// Exit: 0 report printed · 2 NOT MEASURED (no TypeScript 5, an unreadable input, a design the
+// Exit: 0 report printed · 1 the plan's placement table was REFUSED (--plan) · 3 the table had rows
+//       that could not be looked at, and none refused (--plan) · 2 NOT MEASURED (no TypeScript 5, an unreadable input, a design the
 //       guard cannot judge against, an empty corpus).
 
 'use strict';
@@ -96,11 +101,12 @@ const S = require('../hooks/structure-graph.js');
 const PS = require('./project-settings.js');
 const SV = require('./signature-vectors.js');
 const PL = require('./place.js');
+const PP = require('./plan-placement.js');
 
 const MUTATORS = new Set(['set', 'delete', 'add', 'clear', 'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 const CONTAINERS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Array']);
 const REPEATABLE = new Set(['load', 'state', 'define', 'callers', 'signatures', 'syntax', 'task-resources', 'task-files']);
-const FLAGS = new Set(['design', 'package', 'typescript', 'load', 'state', 'define', 'callers', 'findings', 'refresh', 'json', 'signatures', 'placement-reading', 'project', 'settings', 'syntax', 'owners',
+const FLAGS = new Set(['design', 'package', 'typescript', 'load', 'state', 'define', 'callers', 'findings', 'refresh', 'json', 'signatures', 'placement-reading', 'project', 'settings', 'syntax', 'owners', 'plan',
   'task', 'task-resources', 'task-files', 'leave-one-out', 'blend']);
 const BOOLEAN = new Set(['findings', 'placement-reading', 'leave-one-out', 'blend']);
 
@@ -858,6 +864,45 @@ function placeReport({ print, sig, design, settings, task, args, json, weights, 
   }
 }
 
+// THE PLAN CHECK (#648): the table and its judgement are scripts/plan-placement.js; this supplies the
+// code (the index) and the gate. A symbol is found when the file defines it as a top-level function, a
+// module state, or an export (a re-export says where it is declared). Candidates are HELD below the
+// leave-one-out floor (#795); above it, a row's touched resources are placed, as a reading.
+function planReport({ print, ix, sig, design, settings, planText, file, json, weights }) {
+  const t0 = Date.now();
+  const inProgram = new Set(ix.files.map(sf => ix.relOf(sf.fileName)));
+  const look = {
+    inProgram: f => inProgram.has(f),
+    componentOf: f => ix.compOfRel(f),
+    symbol: (f, name) => {
+      if (ix.states.some(st => st.file === f && st.name === name)) return { found: true, how: 'a module state' };
+      if ((ix.definitions.get(name) || []).some(d => d.file === f && d.topLevel)) return { found: true, how: 'a top-level function' };
+      const c = ix.callersOf(f);
+      const e = c && !c.noModule && c.exports.find(x => x.name === name);
+      if (e) return { found: true, how: e.declaredIn && e.declaredIn !== f ? `a re-export, declared in ${e.declaredIn}` : 'an export', declaredIn: e.declaredIn || null };
+      return { found: false };
+    },
+  };
+  const res = PP.checkPlan(planText, { look, design, rowFor: R.rowFor });
+  const opts = PL.placeOpts(settings);
+  const gate = PL.gateOf(sig, design, opts, settings);
+  const ow = gate.open ? PL.ownersOf(sig, design, { seeds: true }) : null;
+  const candidates = r => {
+    if (!gate.open) return `HELD — leave-one-out ${gate.line}; no candidate is offered until it meets the floor (#795)`;
+    if (!r.touches.length) return 'NOT PLACED — the row names no resource to place it by';
+    const tv = PL.taskVector(sig, design, { id: r.job, resources: r.touches }, { weights });
+    return `${PL.describe(PL.place(tv.vec, ow.owners, opts))} (a reading; it refuses nothing)`;
+  };
+  const ms = Date.now() - t0;
+  print('');
+  for (const l of PP.planLines(res, { file, candidates })) print(l);
+  print(`  candidates: ${gate.open ? `the proposer meets its floor (leave-one-out ${gate.line}); each row's touched resources are placed, as a reading` : PL.describe(PL.held(gate))}`);
+  print(`  the check took ${ms} ms after the index was built`);
+  json.plan = { file, status: res.status, problem: res.problem || null, gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict }, ms,
+    rows: res.rows.map(r => ({ line: r.line, job: r.job, verdict: r.verdict, home: r.home, homeComponent: r.homeComponent, touches: r.touches, status: r.status, refusals: r.refusals, notChecked: r.notChecked, ledger: r.ledger })) };
+  return res.status === 'CONFIRMED' ? 0 : res.status === 'REFUSED' ? 1 : 3;
+}
+
 // ── the report ───────────────────────────────────────────────────────────────────────────────
 const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
 const groupBy = (xs, k) => { const m = new Map(); for (const x of xs) { const v = k(x); if (!m.has(v)) m.set(v, []); m.get(v).push(x); } return m; };
@@ -888,6 +933,10 @@ function main(argv) {
     if (typeof design.scratch !== 'string' || !design.scratch.trim()) return stop('the design\'s "scratch" must say why its rows are not rulings');
     mark = 'SCRATCH — not a ruling · ';
   }
+  let planText = null;
+  if (args.plan !== undefined) {
+    try { planText = fs.readFileSync(args.plan, 'utf8'); } catch (e) { return stop(`cannot read the plan ${args.plan}: ${e.message}`); }
+  }
   let task = null;
   if (args.task) {
     try { task = JSON.parse(fs.readFileSync(args.task, 'utf8')); } catch (e) { return stop(`cannot read the task ${args.task}: ${e.message}`); }
@@ -906,7 +955,8 @@ function main(argv) {
   const T = loadTypeScript(pkgDir, args.typescript);
   if (T.notMeasured) return stop(T.notMeasured);
   const wantPlace = !!task || args['leave-one-out'] || args.blend;
-  const wantSignatures = args.signatures.length > 0 || args['placement-reading'] || wantPlace;
+  // The plan check needs the gate (#795): its candidates are held below the floor, and the floor is read from signatures.
+  const wantSignatures = args.signatures.length > 0 || args['placement-reading'] || wantPlace || planText !== null;
   const settings = PS.load(args.settings ? { file: args.settings } : args.project ? { project: args.project } : { defaultsOnly: true });
   if (wantSignatures && settings.refused) return stop(`the settings were refused: ${settings.refused.join('; ')}`);
 
@@ -950,6 +1000,7 @@ function main(argv) {
 
   // mappingId: the id of the file → component mapping alone, so a reader of ledgerFacts can refuse
   // an index whose component names came from a different mapping than its own design's.
+  let planExit = 0;
   const json = { instrument: { typescript: T.ts.version, designId: R.designId(design), mappingId: mappingId(design), pkgDir, buildMs }, load: [], state: [], define: [], callers: [], findings: [] };
 
   for (const q of args.load) {
@@ -1183,6 +1234,7 @@ function main(argv) {
       json.signatures.readingSummary.disagree = disagree.length; json.signatures.readingSummary.featured2 = featured.length;
     }
     if (wantPlace) placeReport({ print, sig, design, settings, task, args, json, weights, band, opt });
+    if (planText !== null) planExit = planReport({ print, ix, sig, design, settings, planText, file: args.plan, json, weights });
   }
 
   print('');
@@ -1209,7 +1261,7 @@ function main(argv) {
       `${lf.couldNotLook ? `, ${lf.couldNotLook} files COULD NOT LOOK` : ''}) · ${Object.keys(lf.packages).length} packages with member uses · ${lf.syntax.length} syntax queries`);
     fs.writeFileSync(args.json, JSON.stringify(json, null, 1) + '\n'); print(`  index written: ${args.json}`);
   }
-  return 0;
+  return planExit;
 }
 
 module.exports = { build, loadTypeScript, makeProgram, ledgerFacts, ownersOf, mappingId, main };

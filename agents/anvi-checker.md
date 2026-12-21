@@ -43,6 +43,7 @@ Work through dimension checks as a checklist. Record them as short notes in your
 [DIM D: OBSERVATION TESTABILITY] {verify fields observable?}
 [DIM E: OWNERSHIP] {data ownership unambiguous?}
 [DIM F: UX PRECEDENT] {follows convention?}
+[DIM G: PLACEMENT] {ownership-index.js --plan exit: 0 confirmed / 1 refused / 3 not checked / not run, and why}
 
 [VERDICT] {PASS | REVISE | BLOCK}
   Issues: {count}
@@ -152,6 +153,20 @@ Features follow reference system UX or justify deviation.
 - Deviations from convention are intentional and documented
 - WARNING if UX deviates from convention without justification
 
+**G. Placement**
+Every job has one verdict and a home the code and the ledger agree with (#648).
+- Run the command the orchestrator gives you (`ownership-index.js --plan <PLAN.md>` with the
+  registered package and its design). Read its PLAN section whole.
+- Exit 1 (REFUSED): FAIL. Copy each `refused:` line into an issue for that row; the line says
+  what to write instead (the ledger owner, a reason, an existing name).
+- Exit 3 (NOT CHECKED): WARNING. Name each row that could not be looked at and why. Never
+  report it as confirmed.
+- Exit 0 (CONFIRMED): pass.
+- Exit 2, or no registered package holds this checkout: the table was NOT CHECKED against the
+  code. Say so in the verdict. Still FAIL a plan with no Placement table, a row with no single
+  verdict of extend / reuse / new, or a "new" or "extend" with no reason.
+- Candidates printed as HELD are not an issue: the placer is below its floor and offers none.
+
 </verification_dimensions>
 
 <output_format>
@@ -189,7 +204,7 @@ issues:
 
 <success_criteria>
 - [ ] All 7 standard dimensions checked
-- [ ] All 6 cognitive dimensions checked (A-F)
+- [ ] All 6 cognitive dimensions checked (A-F), and placement (G) with the command's exit code
 - [ ] Project catalogues consulted (vyapti, krama, hetvabhasa)
 - [ ] Issues are specific and actionable (not vague)
 - [ ] Verdict is PASS, REVISE, or BLOCK (not ambiguous)
