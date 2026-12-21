@@ -242,4 +242,48 @@ function unplaced(rows, { rel, component, added, isNew }) {
   return out;
 }
 
-module.exports = { parseTable, checkRow, checkPlan, planLines, SHAPE, VERDICTS, COLUMNS, planRecordPath, recordPlan, planInForce, unplaced };
+// How "new" verdicts carried a reason in a checked plan, kept on the record so the report counts the
+// plan as it was checked, not as the file reads later (#650 --placement).
+function verdictCounts(res) {
+  const rows = res.rows || [];
+  const isNew = r => String(r.verdict).toLowerCase() === 'new';
+  return { rows: rows.length, new: rows.filter(isNew).length, newWithReason: rows.filter(r => isNew(r) && String(r.reason || '').trim()).length };
+}
+
+// ── how far edits departed from plans (#650 --placement) ─────────────────────────────────────
+// `records`: plan-in-force records ({ session, plan, package, checkedAt, status, verdicts? });
+// `rows`: the guard's placement log rows ({ ts, kind: fired|seen|wrong, package, session, file,
+// name, placed? }). Both are kept to the package `pkg` (compared through `real`, a realpath) and to
+// `since` (an ISO time; a record by checkedAt, a log row by ts). Nothing here prints a rate whose
+// denominator is zero: the caller prints the counts.
+function placementSummary({ records, rows, pkg, since, real = p => p }) {
+  const inWin = t => !since || (typeof t === 'string' && t >= since);
+  const mine = p => typeof p === 'string' && real(p) === pkg;
+  const recs = records.filter(r => mine(r.package) && inWin(r.checkedAt));
+  const log = rows.filter(r => mine(r.package) && inWin(r.ts));
+  const sessions = new Map();
+  const at = sid => { const k = sid || '(no session)'; if (!sessions.has(k)) sessions.set(k, { session: k, plans: new Set(), fired: 0, firedFiles: 0, seen: 0, placed: 0 }); return sessions.get(k); };
+  for (const r of recs) at(r.session).plans.add(r.plan);
+  for (const r of log.filter(x => x.kind === 'fired')) { const s = at(r.session); s.fired++; if (r.name === null || r.name === undefined) s.firedFiles++; }
+  // The first sighting per session, file and name; the hook writes one, a copied log may hold more.
+  const first = new Map();
+  for (const r of log.filter(x => x.kind === 'seen' && typeof x.name === 'string')) {
+    const k = `${r.session}\u0000${r.file}\u0000${r.name}`;
+    if (!first.has(k) || r.ts < first.get(k).ts) first.set(k, r);
+  }
+  for (const r of first.values()) { const s = at(r.session); s.seen++; if (r.placed === true) s.placed++; }
+  const counted = recs.filter(r => r.verdicts && typeof r.verdicts.new === 'number');
+  const sum = k => counted.reduce((n, r) => n + r.verdicts[k], 0);
+  const statuses = {};
+  for (const r of recs) statuses[r.status || '(none)'] = (statuses[r.status || '(none)'] || 0) + 1;
+  const list = [...sessions.values()].map(s => ({ ...s, plans: [...s.plans].sort() })).sort((a, b) => a.session < b.session ? -1 : 1);
+  return {
+    records: recs.length, statuses, plans: [...new Set(recs.map(r => r.plan))].sort(), sessions: list,
+    fired: list.reduce((n, s) => n + s.fired, 0), firedFiles: list.reduce((n, s) => n + s.firedFiles, 0),
+    seen: first.size, placed: [...first.values()].filter(r => r.placed === true).length,
+    wrong: log.filter(x => x.kind === 'wrong').length,
+    verdicts: { counted: counted.length, uncounted: recs.length - counted.length, rows: sum('rows'), new: sum('new'), newWithReason: sum('newWithReason') },
+  };
+}
+
+module.exports = { parseTable, checkRow, checkPlan, planLines, SHAPE, VERDICTS, COLUMNS, planRecordPath, recordPlan, planInForce, unplaced, verdictCounts, placementSummary, PLAN_DIR };

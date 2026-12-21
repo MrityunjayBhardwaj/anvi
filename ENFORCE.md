@@ -1665,6 +1665,18 @@ loosened until it stops firing guards nothing.
   `hot-paths.js wrong-fire --kind placement` records a wrong one beside it. Could not look (no
   exports read, a table that cannot be read) is NOT MEASURED, never "placed". Edits through the
   shell are not looked at.
+- **How far edits departed from plans (#650).** `scripts/ownership-index.js --placement --package
+  <dir> [--since <iso>] [--state-dir <dir>]` reads only what the plan check and the edit hook left in
+  the guard's state dir (no TypeScript, no design): the notices per session, the share of new exports
+  placed by the plan when first written (the hook logs every new export it sees under a plan in
+  force, placed or not, once per session per file and name, so an export written before its row was
+  added counts as unplaced), and the share of `new` verdicts that carried a reason (counted on the
+  plan-in-force record when the plan was checked, not from the file later). Wrong fires recorded with
+  `hot-paths.js wrong-fire --kind placement` are counted beside the notices. It prints the package,
+  the window, the sources and the population every time, and every count including zero; a share is
+  printed only over a denominator above zero. A record from before the counts were kept is NOT
+  COUNTED, said by name. An unreadable record or log line is counted and said; a log that exists but
+  cannot be read is NOT MEASURED (exit 2), never zero.
 - **Runtime co-execution verifies a plan; it never refuses an edit (#713).**
   `node scripts/coexecution.js --coverage <dir> --source-root <dir> --graph <g> --design <d>
   --project <name> [--pair <A>,<B>] [--plan <plan.json>]` reads per-test coverage (produced by
