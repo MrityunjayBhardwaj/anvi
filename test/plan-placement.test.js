@@ -49,15 +49,16 @@ console.log('\nTHE TABLE — runs everywhere:');
 // A stand-in for the code: two files in the program, one in engine, one in viz.
 const CODE = { 'src/engine/load.ts': { comp: 'engine', syms: { loadSound: 'a top-level function', cache: 'a module state' } },
   'src/viz/draw.ts': { comp: 'viz', syms: { draw: 'an export' } },
-  'src/viz/index.ts': { comp: 'viz', syms: { loadSound: 'a re-export' }, from: { loadSound: 'src/engine/load.ts' } } };
-const look = { inProgram: f => !!CODE[f], componentOf: f => CODE[f].comp,
+  'src/engine/mini/parse.ts': { comp: 'engine', syms: { parseMini: 'an export' } },
+  'src/viz/index.ts': { comp: 'viz', syms: { loadSound: 'a re-export', parseMini: 'a re-export' }, from: { loadSound: 'src/engine/load.ts', parseMini: 'src/engine/mini/parse.ts' } } };
+const look = { inProgram: f => !!CODE[f], componentOf: f => CODE[f].comp, rootRel: f => f.replace(/^src\//, ''),
   symbol: (f, n) => CODE[f].syms[n] ? { found: true, how: CODE[f].syms[n], declaredIn: (CODE[f].from || {})[n] || f } : { found: false } };
 const lrow = (kind, owner) => ({ kind, reach: 'process', owner });
 const DESIGN = { components: { engine: {}, viz: {} }, resources: {
   snd: lrow('library', 'engine'), 'p5-*': null, p5: { ...lrow('library', 'viz'), packages: ['p5-*'] }, react: lrow('framework', null), loose: lrow('library', null),
-  'src/engine/load.ts#cache': lrow('state', 'engine'), 'src/viz/draw.ts#draw': lrow('door', 'engine') } };
+  'src/engine/load.ts#cache': lrow('state', 'engine'), mini: { ...lrow('library', 'engine'), within: ['engine/mini/'] }, 'src/viz/draw.ts#draw': lrow('door', 'engine') } };
 delete DESIGN.resources['p5-*'];
-const ctx = { look, design: DESIGN, rowFor: R.rowFor };
+const ctx = { look, design: DESIGN, rowFor: R.rowFor, touchAllowed: R.touchAllowed };
 const one = (...cells) => PP.checkPlan(plan(row(...cells)), ctx).rows[0];
 
 console.log('\nTHE CHECK, ROW BY ROW — runs everywhere:');
@@ -108,6 +109,22 @@ console.log('\nTHE CHECK, ROW BY ROW — runs everywhere:');
   const p = one('load', 'REUSE', 'src/engine/load.ts#loadSound');
   ok(p.status === 'CONFIRMED' && p.verdict === 'reuse', 'the verdict is read in any case');
 
+  // A row scoped with `within` (#830): owned by engine only under engine/mini, as the guard reads it.
+  const says_ = x => x.ledger.map(l => `${l.id} — ${l.says}`).join(' · ');
+  const w1 = one('parse a pattern', 'reuse', 'src/engine/mini/parse.ts#parseMini', 'mini');
+  ok(w1.status === 'CONFIRMED' && /mini — owned by engine \(only engine\/mini\); the home src\/engine\/mini\/parse\.ts is inside it/.test(says_(w1)), `a home inside the row's scope: CONFIRMED (${w1.status} ${says_(w1)})`);
+  const w2 = one('parse a pattern', 'extend', 'src/engine/load.ts#loadSound', 'mini', 'it loads');
+  ok(w2.status === 'REFUSED' && /mini is owned by engine only under engine\/mini in the ledger, but the home src\/engine\/load\.ts is outside them: the guard would refuse the edit — place the job in a file under engine\/mini/.test(w2.refusals.join()),
+    `a home in the owner but outside the row's scope: REFUSED, the directories named (${w2.status} ${w2.refusals})`);
+  const w3 = one('parse a pattern', 'reuse', 'src/viz/index.ts#parseMini', 'mini');
+  ok(w3.status === 'CONFIRMED' && /the home src\/engine\/mini\/parse\.ts is inside it/.test(says_(w3)), `through a barrel outside the scope, the declaring file is judged: CONFIRMED (${w3.status})`);
+  const w4 = one('parse a pattern', 'new', 'engine', 'mini', 'rejected src/engine/mini/parse.ts#parseMini (parses, does not render)');
+  ok(w4.status === 'CONFIRMED' && /the new file must go under engine\/mini/.test(says_(w4)), `a new home in the owner: CONFIRMED, told where the new file must go (${says_(w4)})`);
+  const w5 = one('parse a pattern', 'extend', 'src/viz/draw.ts#draw', 'mini', 'it draws');
+  ok(w5.status === 'REFUSED' && /owned by engine \(only engine\/mini\) in the ledger, but the home sits in viz: place the job in a file under engine\/mini/.test(w5.refusals.join()), `another component: REFUSED naming the scope (${w5.refusals})`);
+  const w6 = PP.checkPlan(plan(row('parse a pattern', 'extend', 'src/engine/load.ts#loadSound', 'mini', 'it loads')), { look, design: DESIGN, rowFor: R.rowFor }).rows[0];
+  ok(w6.status === 'NOT CHECKED' && !w6.refusals.length && /no scope test was given/.test(w6.notChecked.join()), `no scope test given: NOT CHECKED, never confirmed (${w6.status})`);
+
   const whole = PP.checkPlan(plan(row('a', 'reuse', 'src/engine/load.ts#loadSound'), row('b', 'reuse', 'src/engine/gone.ts#x')), ctx);
   ok(whole.status === 'NOT CHECKED' && whole.confirmed === 1 && whole.notChecked === 1, 'one confirmed and one not checked: the plan is NOT CHECKED, never confirmed');
   const worse = PP.checkPlan(plan(row('a', 'reuse', 'src/engine/gone.ts#x'), row('b', 'new', 'viz')), ctx);
@@ -116,7 +133,7 @@ console.log('\nTHE CHECK, ROW BY ROW — runs everywhere:');
   ok(/REFUSED — the plan has no heading named "Placement"/.test(lines) && /\| job \| verdict \| home \| touches \| reason \|/.test(lines), 'no table: refused with the table\'s shape printed as the remedy');
 }
 
-const GATED = 9;
+const GATED = 10;
 console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM names a directory TypeScript 5 resolves from:');
 {
   const from = process.env.STRUCTURE_TS_FROM;
@@ -131,11 +148,12 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
     q('src/engine/audio.ts', "import { samples } from 'snd';\nexport let loaded = 0;\nexport function loadSound(n: string) { loaded++; return samples(n); }\nexport const VOLUME = 1;\n");
     q('src/engine/decode.ts', "import { decode } from 'codec';\nexport function decodeSound(b: ArrayBuffer) { return decode(helper(b)); }\nfunction helper(b: ArrayBuffer) { return b; }\n");
     q('src/viz/scope.ts', "import p5 from 'p5';\nexport function drawScopeSound() { return new p5(); }\n");
+    q('src/engine/mini/parse.ts', "import { mini } from 'minilang';\nexport function parseMini(s: string) { return mini(s); }\n");
     q('src/viz/index.ts', "export { loadSound } from '../engine/audio';\nexport { drawScopeSound } from './scope';\n");
     const lib = owner => ({ kind: 'library', reach: 'process', owner, verifiedBy: 'imports', enforcedBy: 'static-guard' });
     const job = (home, resources) => ({ home, resources, doors: [], reason: 'ownership', ruled: '2026-11-05' });
     const design = { root: 'src', components: { engine: { dirs: ['engine'], purpose: 'plays sound' }, viz: { dirs: ['viz'], purpose: 'draws' } }, allowed: [],
-      resources: { snd: lib('engine'), codec: lib('engine'), p5: lib('viz') },
+      resources: { snd: lib('engine'), codec: lib('engine'), p5: lib('viz'), minilang: { ...lib('engine'), within: ['engine/mini'] } },
       jobs: { load: job('engine', ['snd']), decode: job('engine', ['codec']), scope: job('viz', ['p5']) } };
     const df = path.join(DIR, 'design.json'); fs.writeFileSync(df, JSON.stringify(design));
     const floor = (rate, name) => { const f = path.join(DIR, name); fs.writeFileSync(f, JSON.stringify({ settings: {
@@ -170,6 +188,14 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
     ok(bad.code === 1 && /4 jobs · 0 confirmed · 4 refused/.test(bad.out) && /audio\.ts defines no top-level function, export or module state named helper/.test(bad.out) && /snd is owned by engine in the ledger, but the home sits in viz/.test(bad.out) &&
       /a new home has no reason/.test(bad.out) && /defines no top-level function, export or module state named decodeSnd/.test(bad.out),
       `owner contradicted, new without a reason, a missing symbol, a name defined only in another file: each REFUSED, exit 1 (exit ${bad.code})`);
+
+    // A scoped row through the command (#830): inside confirms, outside refuses with the directories named.
+    const scoped = run(planFile('scoped.md', plan(
+      row('parse a pattern', 'reuse', 'src/engine/mini/parse.ts#parseMini', 'minilang'),
+      row('parse while loading', 'extend', 'src/engine/audio.ts#loadSound', 'minilang', 'it loads'))), ['--settings', floor(0.8, 'f08.json')]);
+    ok(scoped.code === 1 && /2 jobs · 1 confirmed · 1 refused/.test(scoped.out) && /the home src\/engine\/mini\/parse\.ts is inside it/.test(scoped.out) &&
+      /minilang is owned by engine only under engine\/mini in the ledger, but the home src\/engine\/audio\.ts is outside them/.test(scoped.out),
+      `a row with within: the home inside confirms, the home outside is refused, exit 1 (exit ${scoped.code})\n${scoped.code !== 1 ? scoped.out : ''}`);
 
     const blind = run(planFile('blind.md', plan(row('load', 'reuse', 'src/engine/audio.ts#loadSound'), row('mix', 'reuse', 'src/mixer/mix.ts#mix'))));
     ok(blind.code === 3 && /NOT CHECKED — 1 of 2 could not be looked at \(none refused\)/.test(blind.out), `a file not in the program: exit 3, its own verdict (exit ${blind.code})`);

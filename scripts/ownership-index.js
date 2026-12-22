@@ -877,9 +877,12 @@ function placeReport({ print, sig, design, settings, task, args, json, weights, 
 function planReport({ print, ix, sig, design, settings, planText, file, json, weights, session, pkgDir }) {
   const t0 = Date.now();
   const inProgram = new Set(ix.files.map(sf => ix.relOf(sf.fileName)));
+  const root = design.root ? String(design.root).replace(/\/+$/, '') + '/' : '';
   const look = {
     inProgram: f => inProgram.has(f),
     componentOf: f => ix.compOfRel(f),
+    // Relative to the design's root, as \`within\` and \`dirs\` are — the slice the guard makes (#830).
+    rootRel: f => f.slice(root.length),
     symbol: (f, name) => {
       if (ix.states.some(st => st.file === f && st.name === name)) return { found: true, how: 'a module state' };
       if ((ix.definitions.get(name) || []).some(d => d.file === f && d.topLevel)) return { found: true, how: 'a top-level function' };
@@ -889,7 +892,7 @@ function planReport({ print, ix, sig, design, settings, planText, file, json, we
       return { found: false };
     },
   };
-  const res = PP.checkPlan(planText, { look, design, rowFor: R.rowFor });
+  const res = PP.checkPlan(planText, { look, design, rowFor: R.rowFor, touchAllowed: R.touchAllowed });
   const opts = PL.placeOpts(settings);
   const gate = PL.gateOf(sig, design, opts, settings);
   const ow = gate.open ? PL.ownersOf(sig, design, { seeds: true }) : null;
