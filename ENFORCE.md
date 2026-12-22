@@ -1645,7 +1645,10 @@ loosened until it stops firing guards nothing.
   must be a top-level function, export or module state of that file; a `new` home must be a
   component; `extend` and `new` must give a reason; and for every touched resource whose ledger
   row has an owner (the home symbol's own row included), the home must sit in that owner, or the
-  row is refused naming it. Each row reads CONFIRMED, REFUSED, or NOT CHECKED (a file not in the
+  row is refused naming it. A row with `within` is owned only under those directories, judged by
+  the guard's own `touchAllowed` (#830): an `extend` or `reuse` home outside them is refused with the
+  directories named (through a barrel, the declaring file is judged), and a `new` row is told the
+  directories its file must go in. Each row reads CONFIRMED, REFUSED, or NOT CHECKED (a file not in the
   program, a member name: could not look, never confirmed). Exit 0 confirmed, 1 refused (a
   missing table too, with its shape printed), 3 not checked, 2 NOT MEASURED. Built against the
   ledger, not gated on the placer (owner's ruling 2026-12-19): the per-job candidates read PLACE,

@@ -113,14 +113,17 @@ function parseTable(text) {
 }
 
 // One row judged. `look` reads the code: { inProgram(file), symbol(file, name) → { found, how, declaredIn },
-// componentOf(file) }. `design` gives the components and the ledger rows; `rowFor(resources, id)`
-// is the guard's own row lookup (a package's row by name or pattern).
-function checkRow(row, { look, design, rowFor }) {
+// componentOf(file), rootRel(file) → the file relative to the design's root }. `design` gives the
+// components and the ledger rows; `rowFor(resources, id)` is the guard's own row lookup (a package's
+// row by name or pattern), and `touchAllowed(row, component, rootRel)` the guard's own scope test: a
+// row with `within` is owned only inside those directories of its owner (#830), so the plan is judged
+// by the predicate that refuses the edit, never a second copy of it.
+function checkRow(row, { look, design, rowFor, touchAllowed }) {
   const refusals = [], notes = [], notChecked = [];
   const comps = design && design.components && typeof design.components === 'object' ? Object.keys(design.components).sort() : [];
   const res = design && design.resources && typeof design.resources === 'object' ? design.resources : {};
   const verdict = row.verdict.toLowerCase();
-  let homeComponent = null, homeId = null;
+  let homeComponent = null, homeId = null, homeFile = null;
 
   if (!row.job) refusals.push('the job is empty: name the job as a verb over the project\'s nouns');
   if (!VERDICTS.includes(verdict)) {
@@ -138,6 +141,7 @@ function checkRow(row, { look, design, rowFor }) {
       if (!look.inProgram(file)) notChecked.push(`${file} is not in the program, so ${name} could not be looked for`);
       else {
         homeComponent = look.componentOf(file);
+        homeFile = file;
         if (name.includes('.')) notChecked.push(`${name} is a member; the index reads top-level symbols only, so it could not be looked for`);
         else {
           const s = look.symbol(file, name);
@@ -145,6 +149,7 @@ function checkRow(row, { look, design, rowFor }) {
           else if (s.declaredIn && s.declaredIn !== file && look.inProgram(s.declaredIn)) {
             // A re-export (a barrel): the job's home is where the name is declared, not the file that forwards it.
             homeComponent = look.componentOf(s.declaredIn);
+            homeFile = s.declaredIn;
             notes.push(`${homeId} found (${s.how}); its home is ${s.declaredIn}, in ${homeComponent === '(unmapped)' ? 'code that belongs to no component of the design' : homeComponent}`);
           } else notes.push(`${homeId} found (${s.how}) in ${homeComponent === '(unmapped)' ? 'code that belongs to no component of the design' : homeComponent}`);
         }
@@ -165,9 +170,27 @@ function checkRow(row, { look, design, rowFor }) {
     if (r.kind === 'framework') { ledger.push({ id, says: `a framework${via}, owned by no one` }); continue; }
     if (!r.owner) { ledger.push({ id, says: `a ${r.kind || 'resource'} row with no owner${via}` }); continue; }
     if (homeComponent === null) { ledger.push({ id, says: `owned by ${r.owner}${via}; not compared — the home could not be placed in a component` }); continue; }
-    if (homeComponent === r.owner) { ledger.push({ id, says: `owned by ${r.owner}${via}, the home's component` }); continue; }
-    ledger.push({ id, says: `owned by ${r.owner}${via}, not ${homeComponent}` });
-    refusals.push(`${id} is owned by ${r.owner} in the ledger${via}, but the home sits in ${homeComponent}: place the job in ${r.owner} (extend or reuse its symbol), or ask the owner to rule the row again`);
+    const scope = Array.isArray(r.within) ? r.within.map(w => String(w).replace(/\/+$/, '')) : null;
+    const where = scope ? `${r.owner} (only ${scope.join(', ')})` : r.owner;
+    if (homeComponent !== r.owner) {
+      ledger.push({ id, says: `owned by ${where}${via}, not ${homeComponent}` });
+      refusals.push(`${id} is owned by ${where} in the ledger${via}, but the home sits in ${homeComponent}: place the job in ${scope ? `a file under ${scope.join(' or ')}` : r.owner} (extend or reuse its symbol), or ask the owner to rule the row again`);
+      continue;
+    }
+    if (!scope) { ledger.push({ id, says: `owned by ${r.owner}${via}, the home's component` }); continue; }
+    // A scoped row (#830): the owner holds it only inside `within`, as the guard reads it.
+    if (verdict === 'new') {
+      ledger.push({ id, says: `owned by ${where}${via}, the home's component — the new file must go under ${scope.join(' or ')}` });
+      continue;
+    }
+    if (typeof touchAllowed !== 'function' || typeof look.rootRel !== 'function') {
+      ledger.push({ id, says: `owned by ${where}${via}; the scope was not compared — no scope test was given` });
+      notChecked.push(`${id} is owned by ${r.owner} only under ${scope.join(', ')}, and no scope test was given, so ${homeFile} could not be compared with it`);
+      continue;
+    }
+    if (touchAllowed(r, homeComponent, look.rootRel(homeFile))) { ledger.push({ id, says: `owned by ${where}${via}; the home ${homeFile} is inside it` }); continue; }
+    ledger.push({ id, says: `owned by ${where}${via}; the home ${homeFile} is outside it` });
+    refusals.push(`${id} is owned by ${r.owner} only under ${scope.join(', ')} in the ledger${via}, but the home ${homeFile} is outside them: the guard would refuse the edit — place the job in a file under ${scope.join(' or ')}, or ask the owner to rule the row again`);
   }
 
   const status = refusals.length ? 'REFUSED' : notChecked.length ? 'NOT CHECKED' : 'CONFIRMED';
