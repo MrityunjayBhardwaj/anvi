@@ -62,7 +62,9 @@ module.exports = { create: (pkgDir, entry) => ({
 }) };
 `);
 const DESIGN = path.join(DIR, 'design.json');
-fs.writeFileSync(DESIGN, JSON.stringify({ root: 'src', components: { low: { dirs: ['low'] }, mid: { dirs: ['mid'] }, top: { dirs: ['top'] } },
+put('src/api/index.ts', 'export const v = 1;\n');
+put('src/api/core.ts', 'export const c = 1;\n');
+fs.writeFileSync(DESIGN, JSON.stringify({ root: 'src', components: { low: { dirs: ['low'] }, mid: { dirs: ['mid'] }, top: { dirs: ['top'] }, api: { dirs: ['api'], entrance: { files: ['api/index.ts'] } } },
   allowed: [['mid', 'low'], ['top', 'mid'], ['top', 'low']] }));
 const BASELINE = path.join(DIR, 'baseline.json');
 fs.writeFileSync(BASELINE, JSON.stringify({ rules: { divergence: [], cycle: [] } }));
@@ -100,6 +102,17 @@ console.log('\nWHAT A ROW PLACES — runs everywhere:');
   ok(u('src/low/new.ts', 'low', [], true) === '(file)', 'a new file with no export, which no row places, is itself unplaced');
   ok(u('src/top/new.ts', 'top', [], true) === '', 'a new file in a component a new row names is placed');
   ok(u('src/mid/m.ts', undefined, ['grow']) === '', 'a file in no component: a named row still places it');
+  // A new row naming its file places that file only, and only its name when it gives one (#834).
+  const fr = PP.parseTable(`${HEAD}| a | new | top (src/top/x.ts) | | r |\n| b | new | top (src/top/y.ts#f) | | r |\n| c | extend | src/mid/index.ts | | r |\n| d | reuse | src/low/a.ts#a | | |\n`).rows;
+  const v = (rel, component, added, isNew = false, entrance = false) => PP.unplaced(fr, { rel, component, added, isNew, entrance }).map(x => x.name === null ? '(file)' : x.name).join(',');
+  ok(v('src/top/x.ts', 'top', ['p', 'q']) === '' && v('src/top/z.ts', 'top', ['p']) === 'p' && v('src/top/z.ts', 'top', [], true) === '(file)',
+    'a new row naming a file places every export in that file, and nothing elsewhere in the component, a new file included');
+  ok(v('src/top/y.ts', 'top', ['f', 'g']) === 'g' && v('src/top/y.ts', 'top', [], true) === '', 'a new row naming file#name places that name only; the new file itself is placed');
+  ok(v('src/mid/index.ts', 'mid', ['f', 'a', 'other'], false, true) === '' && v('src/mid/index.ts', 'mid', ['f', 'a', 'other']) === 'f,a,other',
+    'an entrance: a bare extend row places it; must-not: the same file not declared an entrance is placed by no bare row');
+  const er = PP.parseTable(`${HEAD}| b | new | top (src/top/y.ts#f) | | r |\n| d | reuse | src/low/a.ts#a | | |\n`).rows;
+  const w = (entrance) => PP.unplaced(er, { rel: 'src/mid/index.ts', component: 'mid', added: ['f', 'a', 'other'], isNew: false, entrance }).map(x => x.name).join(',');
+  ok(w(true) === 'other' && w(false) === 'f,a,other', `an entrance re-export is placed by any row that places the name; another name is not, and off the entrance nothing is (${w(true)} / ${w(false)})`);
   ok(PP.planInForce(STATE, 'nobody') === null && PP.planInForce(STATE, null) === null, 'no record for the session: no plan in force (null), and no session is no plan');
 }
 
@@ -162,6 +175,18 @@ console.log('\nTHE NOTICE THROUGH THE HOOK:');
   ok(NOTICE.test(nf2.context) && /the export helper to src\/low\/fresh2\.ts/.test(nf2.context), 'a new file\'s unplaced export is told by name');
   const nf3 = hook(write('src/top/fresh.ts', 'export function draw2() {}\n', 'sess-3'));
   ok(!NOTICE.test(nf3.context), 'must-not: a new file in the component a new row names');
+
+  // A new row naming its file, and the design's entrance, through the hook (#834).
+  writePlan('| count | new | api (src/api/core.ts#count) | | rejected src/api/core.ts#c (a constant) |');
+  recordFor('sess-834');
+  const inFile = hook(edit('src/api/core.ts', 'export const c = 1;\n', 'export const c = 1;\nexport function count() {}\n', 'sess-834'));
+  ok(inFile.exit === 0 && !NOTICE.test(inFile.context), 'must-not: the name a new row places in its file');
+  const sideFile = hook(write('src/api/zzz.ts', 'export function stray() {}\n', 'sess-834'));
+  ok(NOTICE.test(sideFile.context) && /the export stray to src\/api\/zzz\.ts \(api\)/.test(sideFile.context), 'another file in the same component is told: a row naming its file places no other (#834)');
+  const viaDoor = hook(edit('src/api/index.ts', 'export const v = 1;\n', 'export const v = 1;\nexport const count = 2;\n', 'sess-834'));
+  ok(viaDoor.exit === 0 && !NOTICE.test(viaDoor.context), `the entrance re-exporting a name the plan places: placed, by the design (${(viaDoor.context.split('\n').find(l => NOTICE.test(l)) || '').slice(0, 120)})`);
+  const viaDoor2 = hook(edit('src/api/index.ts', 'export const v = 1;\n', 'export const v = 1;\nexport const unplanned = 2;\n', 'sess-834'));
+  ok(NOTICE.test(viaDoor2.context) && /the export unplanned to src\/api\/index\.ts \(api\)/.test(viaDoor2.context), 'the entrance adding a name no row places is still told');
 
   // Another package's plan is not this package's.
   PP.recordPlan(STATE, 'sess-4', { version: 1, session: 'sess-4', plan: PLAN, package: path.join(DIR, 'elsewhere'), gate: HELD_GATE });

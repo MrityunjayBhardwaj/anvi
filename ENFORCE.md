@@ -1639,7 +1639,8 @@ loosened until it stops firing guards nothing.
   rules and refuses nothing. It does not read PLACE, so the hold (#795) does not apply.
 - **A plan places each job before it names a file (#648).** `/anvi:plan-phase` has the planner
   write a **Placement** table (job · verdict · home · touches · reason): one verdict per job,
-  `extend` or `reuse` an existing `<file>#<name>`, or `new` in a named component. The plan checker
+  `extend` or `reuse` an existing `<file>#<name>`, or `new` in a named component, best with its file,
+  `<component> (<file>)` or `<component> (<file>#<name>)` (#834). The plan checker
   runs `scripts/ownership-index.js --plan <PLAN.md>`, which confirms each row against the
   project's own type checker and the design's ledger (`hooks/plan-placement.js`): the symbol
   must be a top-level function, export or module state of that file; a `new` home must be a
@@ -1647,8 +1648,10 @@ loosened until it stops firing guards nothing.
   row has an owner (the home symbol's own row included), the home must sit in that owner, or the
   row is refused naming it. A row with `within` is owned only under those directories, judged by
   the guard's own `touchAllowed` (#830): an `extend` or `reuse` home outside them is refused with the
-  directories named (through a barrel, the declaring file is judged), and a `new` row is told the
-  directories its file must go in. Each row reads CONFIRMED, REFUSED, or NOT CHECKED (a file not in the
+  directories named (through a barrel, the declaring file is judged); a `new` row naming its file
+  is judged the same way, and one naming only its component reads NOT CHECKED for such a row (#834). A file the
+  design declares a component's `entrance` may be extended by its file alone; any other file named
+  without its symbol is refused with what to write instead (#834). Each row reads CONFIRMED, REFUSED, or NOT CHECKED (a file not in the
   program, a member name: could not look, never confirmed). Exit 0 confirmed, 1 refused (a
   missing table too, with its shape printed), 3 not checked, 2 NOT MEASURED. Built against the
   ledger, not gated on the placer (owner's ruling 2026-12-19): the per-job candidates read PLACE,
@@ -1659,7 +1662,10 @@ loosened until it stops firing guards nothing.
   `CLAUDE_CODE_SESSION_ID`, with the placer's gate). On an allowed edit in that package, the edit
   hook re-reads the plan's table from the file and says one line, "NOT IN THE PLAN (a notice, not a
   refusal)", for each export the edit adds that no row places. A row places an export when it
-  names that `<file>#<name>` (extend or reuse), or is a `new` row in the file's component. A new
+  names that `<file>#<name>` (a `new` row's name too), is a `new` row naming that file, or is a `new` row
+  naming only the file's component (which places every export there). At a declared entrance, any
+  row placing the name places it (#834) — though a re-export with a specifier is not read as an
+  export, so a barrel of them is never told. A new
   file that no row places anything in is told as a file. The candidate home is HELD with k of n and the floor while the placer is
   below it (#795). Exports are read by the graph extractor (`exportsOf`, cache format 5): values a
   file declares itself, ESM or CommonJS, never types or re-exports. Silent with no plan in force,

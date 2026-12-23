@@ -883,6 +883,14 @@ function planReport({ print, ix, sig, design, settings, planText, file, json, we
     componentOf: f => ix.compOfRel(f),
     // Relative to the design's root, as \`within\` and \`dirs\` are — the slice the guard makes (#830).
     rootRel: f => f.slice(root.length),
+    // The top-level names a file defines, for a refusal that says what to write instead (#834).
+    symbolsOf: f => {
+      const n = new Set(ix.states.filter(st => st.file === f).map(st => st.name));
+      for (const [name, ds] of ix.definitions) if (ds.some(d => d.file === f && d.topLevel)) n.add(name);
+      const c = ix.callersOf(f);
+      if (c && !c.noModule) for (const e of c.exports) n.add(e.name);
+      return [...n].sort();
+    },
     symbol: (f, name) => {
       if (ix.states.some(st => st.file === f && st.name === name)) return { found: true, how: 'a module state' };
       if ((ix.definitions.get(name) || []).some(d => d.file === f && d.topLevel)) return { found: true, how: 'a top-level function' };

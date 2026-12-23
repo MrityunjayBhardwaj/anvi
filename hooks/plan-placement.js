@@ -20,8 +20,10 @@
 //
 //   verdict  exactly one of extend (add to an existing symbol), reuse (call one), new (a new home)
 //   home     extend / reuse: <file>#<name>, the file relative to the package, the name a top-level
-//            function, export or module state of it. new: a component of the design (the area the
-//            new home sits in)
+//            function, export or module state of it; for extend, a file the design declares a
+//            component's entrance may be named alone (#834). new: a component of the design (the
+//            area the new home sits in), best with its file: <component> (<file>) or
+//            <component> (<file>#<name>) (#834)
 //   touches  ledger resource ids the job touches (a library, a state <file>#<name>, a syntax row
 //            <pkg>#<member>, a registry or door id), comma-separated; empty or "-" for none
 //   reason   extend: why that symbol owns this job. new: the candidates rejected and why. reuse:
@@ -36,7 +38,10 @@
 //   · one verdict, from the three
 //   · extend / reuse: the file is in the program and defines the name (a top-level function, an
 //     export, or a module state, read by the project's own type checker)
-//   · new: the home is a component of the design
+//   · new: the home is a component of the design; a named file sits in that component, and a
+//     named name is not one the file already defines (that is extend or reuse)
+//   · a file named without its symbol: refused with what to write instead (its one symbol, the
+//     symbols it has, or `new <component> (<file>)`); a declared entrance: confirmed, extend only
 //   · extend and new carry a reason
 //   · every touched id with a ledger row that has an owner: the home's component (the file's
 //     component for extend / reuse — the declaring file's, when the file only re-exports the
@@ -58,9 +63,14 @@
 // edit, so adding a row turns the notice off at once; the record says which plan, never which rows.
 // A session with no record has no plan in force, and the notice is silent. The hook says ONE line,
 // never a refusal, for an export an edit adds that no row places:
-//   placed by a row     extend / reuse naming <the file>#<the name>, or a new row whose component is
-//                       the file's component (a new home names its area, not its file)
-//   a new file          placed by any row whose home is in that file, or a new row in its component
+//   placed by a row     a row naming <the file>#<the name> (a new row's name too); a new row naming
+//                       <the file> alone; a new row naming only the file's component (that places
+//                       every export in the component — the reason a new row should name its file)
+//   at an entrance      also by any row that places the name, and by an extend row naming the
+//                       entrance alone (#834). Re-exports with a specifier (export { x } from './y')
+//                       are not read as exports (exportsOf), so a barrel of them is never told
+//   a new file          placed by any row whose home is in that file, or a new row naming only its
+//                       component
 'use strict';
 
 const fs = require('fs');
@@ -73,7 +83,7 @@ const SHAPE = [
   '',
   '| job | verdict | home | touches | reason |',
   '|-----|---------|------|---------|--------|',
-  '| <a verb over the project\'s nouns> | extend / reuse / new | <file>#<name>, or the component for new | <ledger ids, comma-separated, or -> | why it owns the job (extend); the candidates rejected and why (new) |',
+  '| <a verb over the project\'s nouns> | extend / reuse / new | <file>#<name>; for new, <component> (<file>) | <ledger ids, comma-separated, or -> | why it owns the job (extend); the candidates rejected and why (new) |',
 ];
 
 const clean = s => String(s).trim().replace(/^`+|`+$/g, '').trim();
@@ -112,6 +122,22 @@ function parseTable(text) {
   return { rows, line: i + 1 };
 }
 
+// What a row's home names (#834). new: `<component>`, or `<component> (<file>)`, or
+// `<component> (<file>#<name>)` — the area, and where in it the new home goes. extend / reuse:
+// `<file>#<name>`, or `<file>` alone (accepted for extend only when the design declares that file a
+// component's entrance). { form: 'component' | 'file' | 'symbol' | 'bad', component?, file?, name? }
+function homeParts(row) {
+  const home = String(row.home || '').trim();
+  if (String(row.verdict || '').toLowerCase() === 'new') {
+    const m = /^([^\s()#`]+)\s*\(\s*`?([^\s()#`]+)(?:#([^\s()#`]+))?`?\s*\)$/.exec(home);
+    return m ? { form: 'file', component: m[1], file: m[2], name: m[3] || null } : { form: 'component', component: home, file: null, name: null };
+  }
+  const m = /^([^#\s]+)#([^#\s]+)$/.exec(home);
+  if (m) return { form: 'symbol', file: m[1], name: m[2] };
+  if (/^[^#\s()]+\.[A-Za-z0-9]+$/.test(home)) return { form: 'file', file: home, name: null };
+  return { form: 'bad', file: null, name: null };
+}
+
 // One row judged. `look` reads the code: { inProgram(file), symbol(file, name) → { found, how, declaredIn },
 // componentOf(file), rootRel(file) → the file relative to the design's root }. `design` gives the
 // components and the ledger rows; `rowFor(resources, id)` is the guard's own row lookup (a package's
@@ -123,20 +149,60 @@ function checkRow(row, { look, design, rowFor, touchAllowed }) {
   const comps = design && design.components && typeof design.components === 'object' ? Object.keys(design.components).sort() : [];
   const res = design && design.resources && typeof design.resources === 'object' ? design.resources : {};
   const verdict = row.verdict.toLowerCase();
-  let homeComponent = null, homeId = null, homeFile = null;
+  let homeComponent = null, homeId = null, homeFile = null, newFile = false;
+  // The component whose declared entrance (design `entrance.files`, relative to the root) is `file`.
+  const entranceOf = file => {
+    if (typeof look.rootRel !== 'function' || !look.inProgram(file)) return null;
+    const c = look.componentOf(file), e = design && design.components && design.components[c] && design.components[c].entrance;
+    return e && Array.isArray(e.files) && e.files.map(String).includes(look.rootRel(file)) ? c : null;
+  };
+  // What to write instead, for a file named without a symbol (or with one it lacks).
+  const suggest = (file, verdict) => {
+    const out = [];
+    const ent = entranceOf(file);
+    // An entrance is answered with its own shape alone: its symbols are re-exports, never the job's home.
+    if (ent && verdict === 'extend') return ` — ${file} is ${ent}'s entrance in the design: name the file alone, extend ${file}`;
+    const names = look.inProgram(file) && typeof look.symbolsOf === 'function' ? look.symbolsOf(file) : [];
+    if (names.length === 1) out.push(`it defines one top-level symbol: write ${file}#${names[0]}`);
+    else if (names.length > 1) out.push(`name one of its top-level symbols: ${names.slice(0, 6).join(', ')}${names.length > 6 ? `, … (${names.length})` : ''}`);
+    const c = look.inProgram(file) ? look.componentOf(file) : null;
+    if (c && c !== '(unmapped)') out.push(`to add a new symbol to it, write new ${c} (${file})`);
+    return out.length ? ` — ${out.join('; ')}` : '';
+  };
 
   if (!row.job) refusals.push('the job is empty: name the job as a verb over the project\'s nouns');
   if (!VERDICTS.includes(verdict)) {
     refusals.push(`the verdict is ${row.verdict ? JSON.stringify(row.verdict) : 'empty'}: write exactly one of extend, reuse, new`);
   } else if (verdict === 'new') {
-    if (!comps.includes(row.home)) refusals.push(`the home ${row.home ? JSON.stringify(row.home) : '(empty)'} is not a component of the design: a new home names the area it sits in, one of ${comps.join(', ')}`);
-    else homeComponent = row.home;
+    const h = homeParts(row);
+    if (!comps.includes(h.component)) refusals.push(`the home ${row.home ? JSON.stringify(row.home) : '(empty)'} is not a component of the design: a new home names the area it sits in, one of ${comps.join(', ')} — optionally with its file, as <component> (<file>) or <component> (<file>#<name>)`);
+    else if (h.form === 'component') {
+      homeComponent = h.component;
+      notes.push(`names no file: at edit time this row places every export added anywhere in ${h.component}; write ${h.component} (<file>) to place only that file`);
+    } else {
+      const fileComp = look.componentOf(h.file);
+      if (fileComp !== h.component) refusals.push(`the new home's file ${h.file} sits in ${fileComp === '(unmapped)' || fileComp == null ? 'no component of the design' : fileComp}, not ${h.component}: name a file under ${h.component}, or the component ${fileComp && fileComp !== '(unmapped)' ? fileComp : 'the file belongs to'}`);
+      else {
+        homeComponent = h.component; homeFile = h.file; newFile = true;
+        if (h.name && look.inProgram(h.file)) {
+          const s = look.symbol(h.file, h.name);
+          if (s.found) refusals.push(`${h.file} already defines ${h.name} (${s.how}): a new home is a name the code does not have — write extend or reuse ${h.file}#${h.name}`);
+        }
+        notes.push(`the new home goes in ${h.file}${h.name ? `, as ${h.name}` : ''}${look.inProgram(h.file) ? ' (the file exists)' : ' (a new file)'}`);
+      }
+    }
     if (!row.reason) refusals.push('a new home has no reason: name the candidates rejected and why');
   } else {
-    const m = /^([^#\s]+)#([^#\s]+)$/.exec(row.home);
-    if (!m) refusals.push(`the home ${row.home ? JSON.stringify(row.home) : '(empty)'} is not <file>#<name>: ${verdict} names the existing symbol`);
+    const h = homeParts(row);
+    const ent = h.file ? entranceOf(h.file) : null;
+    if (h.form === 'file' && verdict === 'extend' && ent) {
+      // An entrance the design declares (#695, #834): the file is the job's home; the names it
+      // re-exports are placed by the rows that place them, so it names no symbol of its own.
+      homeComponent = ent; homeFile = h.file;
+      notes.push(`${h.file} is ${ent}'s entrance in the design: a re-export added there is placed by the row that places that name`);
+    } else if (h.form !== 'symbol') refusals.push(`the home ${row.home ? JSON.stringify(row.home) : '(empty)'} is not <file>#<name>: ${verdict} names the existing symbol${h.form === 'file' ? suggest(h.file, verdict) : ''}`);
     else {
-      const [, file, name] = m;
+      const { file, name } = h;
       homeId = `${file}#${name}`;
       if (!look.inProgram(file)) notChecked.push(`${file} is not in the program, so ${name} could not be looked for`);
       else {
@@ -145,7 +211,7 @@ function checkRow(row, { look, design, rowFor, touchAllowed }) {
         if (name.includes('.')) notChecked.push(`${name} is a member; the index reads top-level symbols only, so it could not be looked for`);
         else {
           const s = look.symbol(file, name);
-          if (!s.found) refusals.push(`${file} defines no top-level function, export or module state named ${name}`);
+          if (!s.found) refusals.push(`${file} defines no top-level function, export or module state named ${name}${suggest(file, verdict)}`);
           else if (s.declaredIn && s.declaredIn !== file && look.inProgram(s.declaredIn)) {
             // A re-export (a barrel): the job's home is where the name is declared, not the file that forwards it.
             homeComponent = look.componentOf(s.declaredIn);
@@ -179,8 +245,9 @@ function checkRow(row, { look, design, rowFor, touchAllowed }) {
     }
     if (!scope) { ledger.push({ id, says: `owned by ${r.owner}${via}, the home's component` }); continue; }
     // A scoped row (#830): the owner holds it only inside `within`, as the guard reads it.
-    if (verdict === 'new') {
-      ledger.push({ id, says: `owned by ${where}${via}, the home's component — the new file must go under ${scope.join(' or ')}` });
+    if (verdict === 'new' && !newFile) {
+      ledger.push({ id, says: `owned by ${where}${via}; the scope was not compared — the row names no file` });
+      notChecked.push(`${id} is owned by ${r.owner} only under ${scope.join(', ')}, and the row names no file to compare: write ${homeComponent} (<a file under ${scope.join(' or ')}>)`);
       continue;
     }
     if (typeof touchAllowed !== 'function' || typeof look.rootRel !== 'function') {
@@ -216,7 +283,7 @@ function planLines(res, { file, candidates }) {
   }
   out.push(`  placement table at line ${res.line}: ${res.rows.length} job${res.rows.length === 1 ? '' : 's'} · ${res.confirmed} confirmed · ${res.refused} refused · ${res.notChecked} not checked (could not look)`);
   for (const r of res.rows) {
-    out.push(`  ${r.status} — ${r.job || '(no job)'} · ${r.verdict || '(no verdict)'} ${r.home || '(no home)'}${r.homeComponent ? ` (${r.homeComponent})` : ''} · line ${r.line}`);
+    out.push(`  ${r.status} — ${r.job || '(no job)'} · ${r.verdict || '(no verdict)'} ${r.home || '(no home)'}${r.homeComponent && r.homeComponent !== r.home ? ` — in ${r.homeComponent}` : ''} · line ${r.line}`);
     for (const x of r.refusals) out.push(`    refused: ${x}`);
     for (const x of r.notChecked) out.push(`    not checked: ${x}`);
     for (const x of r.notes) out.push(`    ${x}`);
@@ -255,13 +322,16 @@ function planInForce(stateDir, sid, readFile = f => fs.readFileSync(f, 'utf8')) 
 }
 // Which of the names an edit adds to `rel` no row places; `isNew` adds the file itself (name null)
 // when no row places anything in it. `component` is the file's component (undefined: none).
-function unplaced(rows, { rel, component, added, isNew }) {
-  const live = rows.filter(r => VERDICTS.includes(String(r.verdict).toLowerCase()));
-  const verdict = r => String(r.verdict).toLowerCase();
-  const newHere = component !== undefined && live.some(r => verdict(r) === 'new' && r.home === component);
-  const names = new Set(live.filter(r => verdict(r) !== 'new' && r.home.startsWith(rel + '#')).map(r => r.home.slice(rel.length + 1)));
-  const out = added.filter(n => !newHere && !names.has(n)).map(name => ({ name }));
-  if (isNew && !added.length && !newHere && !names.size) out.push({ name: null });
+// `entrance`: the file is its component's declared entrance, so a name re-exported there is placed
+// by any row that places that name (#834).
+function unplaced(rows, { rel, component, added, isNew, entrance = false }) {
+  const live = rows.filter(r => VERDICTS.includes(String(r.verdict).toLowerCase())).map(r => ({ v: String(r.verdict).toLowerCase(), h: homeParts(r) }));
+  const whole = component !== undefined && live.some(x => x.v === 'new' && x.h.form === 'component' && x.h.component === component);
+  const file = live.some(x => x.h.file === rel && !x.h.name && (x.v === 'new' || (x.v === 'extend' && entrance)));
+  const names = new Set(live.filter(x => x.h.file === rel && x.h.name).map(x => x.h.name));
+  const anywhere = new Set(entrance ? live.filter(x => x.h.name).map(x => x.h.name) : []);
+  const out = added.filter(n => !whole && !file && !names.has(n) && !anywhere.has(n)).map(name => ({ name }));
+  if (isNew && !added.length && !whole && !file && !names.size) out.push({ name: null });
   return out;
 }
 
@@ -309,4 +379,4 @@ function placementSummary({ records, rows, pkg, since, real = p => p }) {
   };
 }
 
-module.exports = { parseTable, checkRow, checkPlan, planLines, SHAPE, VERDICTS, COLUMNS, planRecordPath, recordPlan, planInForce, unplaced, verdictCounts, placementSummary, PLAN_DIR };
+module.exports = { parseTable, homeParts, checkRow, checkPlan, planLines, SHAPE, VERDICTS, COLUMNS, planRecordPath, recordPlan, planInForce, unplaced, verdictCounts, placementSummary, PLAN_DIR };

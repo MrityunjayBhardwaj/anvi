@@ -51,10 +51,12 @@ const CODE = { 'src/engine/load.ts': { comp: 'engine', syms: { loadSound: 'a top
   'src/viz/draw.ts': { comp: 'viz', syms: { draw: 'an export' } },
   'src/engine/mini/parse.ts': { comp: 'engine', syms: { parseMini: 'an export' } },
   'src/viz/index.ts': { comp: 'viz', syms: { loadSound: 'a re-export', parseMini: 'a re-export' }, from: { loadSound: 'src/engine/load.ts', parseMini: 'src/engine/mini/parse.ts' } } };
-const look = { inProgram: f => !!CODE[f], componentOf: f => CODE[f].comp, rootRel: f => f.replace(/^src\//, ''),
-  symbol: (f, n) => CODE[f].syms[n] ? { found: true, how: CODE[f].syms[n], declaredIn: (CODE[f].from || {})[n] || f } : { found: false } };
+// componentOf reads the design's directories, so a file not yet written still has one.
+const look = { inProgram: f => !!CODE[f], componentOf: f => CODE[f] ? CODE[f].comp : (/^src\/(engine|viz)\//.exec(f) || [, '(unmapped)'])[1], rootRel: f => f.replace(/^src\//, ''),
+  symbol: (f, n) => CODE[f].syms[n] ? { found: true, how: CODE[f].syms[n], declaredIn: (CODE[f].from || {})[n] || f } : { found: false },
+  symbolsOf: f => Object.keys(CODE[f].syms).sort() };
 const lrow = (kind, owner) => ({ kind, reach: 'process', owner });
-const DESIGN = { components: { engine: {}, viz: {} }, resources: {
+const DESIGN = { components: { engine: {}, viz: { entrance: { files: ['viz/index.ts'] } } }, resources: {
   snd: lrow('library', 'engine'), 'p5-*': null, p5: { ...lrow('library', 'viz'), packages: ['p5-*'] }, react: lrow('framework', null), loose: lrow('library', null),
   'src/engine/load.ts#cache': lrow('state', 'engine'), mini: { ...lrow('library', 'engine'), within: ['engine/mini/'] }, 'src/viz/draw.ts#draw': lrow('door', 'engine') } };
 delete DESIGN.resources['p5-*'];
@@ -119,16 +121,55 @@ console.log('\nTHE CHECK, ROW BY ROW — runs everywhere:');
   const w3 = one('parse a pattern', 'reuse', 'src/viz/index.ts#parseMini', 'mini');
   ok(w3.status === 'CONFIRMED' && /the home src\/engine\/mini\/parse\.ts is inside it/.test(says_(w3)), `through a barrel outside the scope, the declaring file is judged: CONFIRMED (${w3.status})`);
   const w4 = one('parse a pattern', 'new', 'engine', 'mini', 'rejected src/engine/mini/parse.ts#parseMini (parses, does not render)');
-  ok(w4.status === 'CONFIRMED' && /the new file must go under engine\/mini/.test(says_(w4)), `a new home in the owner: CONFIRMED, told where the new file must go (${says_(w4)})`);
+  ok(w4.status === 'NOT CHECKED' && !w4.refusals.length && /the row names no file to compare: write engine \(<a file under engine\/mini>\)/.test(w4.notChecked.join()),
+    `a new home naming only the owner: NOT CHECKED, never confirmed, told to name the file (#834) (${w4.status} ${w4.notChecked})`);
   const w5 = one('parse a pattern', 'extend', 'src/viz/draw.ts#draw', 'mini', 'it draws');
   ok(w5.status === 'REFUSED' && /owned by engine \(only engine\/mini\) in the ledger, but the home sits in viz: place the job in a file under engine\/mini/.test(w5.refusals.join()), `another component: REFUSED naming the scope (${w5.refusals})`);
   const w6 = PP.checkPlan(plan(row('parse a pattern', 'extend', 'src/engine/load.ts#loadSound', 'mini', 'it loads')), { look, design: DESIGN, rowFor: R.rowFor }).rows[0];
   ok(w6.status === 'NOT CHECKED' && !w6.refusals.length && /no scope test was given/.test(w6.notChecked.join()), `no scope test given: NOT CHECKED, never confirmed (${w6.status})`);
 
+  // A new row may name its file (#834): `<component> (<file>)` or `<component> (<file>#<name>)`.
+  const hp = r => JSON.stringify(PP.homeParts({ verdict: r[0], home: r[1] }));
+  ok(hp(['new', 'engine (`src/engine/x.ts`)']) === '{"form":"file","component":"engine","file":"src/engine/x.ts","name":null}' && hp(['New', 'engine (src/engine/x.ts#f)']) === '{"form":"file","component":"engine","file":"src/engine/x.ts","name":"f"}'
+    && hp(['new', 'engine']) === '{"form":"component","component":"engine","file":null,"name":null}' && hp(['extend', 'src/viz/index.ts']) === '{"form":"file","file":"src/viz/index.ts","name":null}' && hp(['reuse', 'load a sound']) === '{"form":"bad","file":null,"name":null}',
+    'the home shapes: a component, a component with its file (backticks inside allowed) or file#name, a bare file, and prose');
+  const n1 = one('count a pattern', 'new', 'engine (src/engine/mini/count.ts)', 'mini', 'rejected src/engine/mini/parse.ts#parseMini (parses one string)');
+  ok(n1.status === 'CONFIRMED' && /the home src\/engine\/mini\/count\.ts is inside it/.test(says_(n1)) && /the new home goes in src\/engine\/mini\/count\.ts \(a new file\)/.test(n1.notes.join()),
+    `a new row naming a file inside the scope: CONFIRMED by the guard's own scope test (${n1.status} ${says_(n1)})`);
+  const n2 = one('count a pattern', 'new', 'engine (src/engine/count.ts)', 'mini', 'rejected src/engine/mini/parse.ts#parseMini (parses one string)');
+  ok(n2.status === 'REFUSED' && /mini is owned by engine only under engine\/mini in the ledger, but the home src\/engine\/count\.ts is outside them/.test(n2.refusals.join()),
+    `a new row naming a file in the owner but outside the scope: REFUSED (${n2.refusals})`);
+  const n3 = one('count a pattern', 'new', 'engine (src/viz/count.ts)', '', 'rejected none');
+  ok(n3.status === 'REFUSED' && /the new home's file src\/viz\/count\.ts sits in viz, not engine: name a file under engine, or the component viz/.test(n3.refusals.join()), `a file in another component: REFUSED, both named (${n3.refusals})`);
+  const n4 = one('load a sound', 'new', 'engine (src/engine/load.ts#loadSound)', '', 'rejected none');
+  ok(n4.status === 'REFUSED' && /already defines loadSound \(a top-level function\): .* write extend or reuse src\/engine\/load\.ts#loadSound/.test(n4.refusals.join()), `a new name the file already has: REFUSED, told to extend or reuse it (${n4.refusals})`);
+  const n5 = one('count loads', 'new', 'engine (src/engine/load.ts#countLoads)', 'snd', 'rejected src/engine/load.ts#loadSound (loads, does not count)');
+  ok(n5.status === 'CONFIRMED' && /goes in src\/engine\/load\.ts, as countLoads \(the file exists\)/.test(n5.notes.join()), `a new name in an existing file of the component: CONFIRMED (${n5.status})`);
+  const n6 = one('draw', 'new', 'viz', '', 'rejected src/viz/draw.ts#draw');
+  ok(n6.status === 'CONFIRMED' && /names no file: at edit time this row places every export added anywhere in viz; write viz \(<file>\)/.test(n6.notes.join()), 'a bare-component new row with no scoped touch: still CONFIRMED, with a note on what it places');
+  const n7 = one('count a pattern', 'new', 'ui (src/ui/count.ts)', '', 'rejected none');
+  ok(n7.status === 'REFUSED' && /is not a component of the design: .* optionally with its file, as <component> \(<file>\)/.test(n7.refusals.join()), 'a new row naming an area the design lacks: REFUSED, both shapes named');
+
+  // An entrance the design declares may be extended by its file alone (#834); nothing else may.
+  const e1 = one('offer the counts', 'extend', 'src/viz/index.ts', '', 'the area\'s one entrance');
+  ok(e1.status === 'CONFIRMED' && e1.homeComponent === 'viz' && /src\/viz\/index\.ts is viz's entrance in the design: a re-export added there is placed by the row that places that name/.test(e1.notes.join()), `extend an entrance by its file: CONFIRMED (${e1.status} ${e1.refusals})`);
+  const e2 = one('offer the drawing', 'extend', 'src/viz/draw.ts', '', 'it draws');
+  ok(e2.status === 'REFUSED' && /is not <file>#<name>: extend names the existing symbol — it defines one top-level symbol: write src\/viz\/draw\.ts#draw; to add a new symbol to it, write new viz \(src\/viz\/draw\.ts\)/.test(e2.refusals.join()),
+    `a bare file that is no entrance: REFUSED, told what to write instead (${e2.refusals})`);
+  const e3 = one('offer the counts', 'reuse', 'src/viz/index.ts', '', '');
+  ok(e3.status === 'REFUSED' && /reuse names the existing symbol — name one of its top-level symbols: loadSound, parseMini/.test(e3.refusals.join()), `reuse of an entrance by its file alone: REFUSED, its symbols listed (${e3.refusals})`);
+  const e4 = one('offer the counts', 'extend', 'src/viz/index.ts#(module)', '', 'the entrance');
+  ok(e4.status === 'REFUSED' && /defines no top-level function, export or module state named \(module\) — src\/viz\/index\.ts is viz's entrance in the design: name the file alone, extend src\/viz\/index\.ts/.test(e4.refusals.join()) && !/top-level symbols|write new/.test(e4.refusals.join()), `an entrance with a made-up name: REFUSED, told to name the file alone (${e4.refusals})`);
+  const e5 = PP.checkPlan(plan(row('offer the counts', 'extend', 'src/viz/index.ts', '', 'the entrance')), { ...ctx, look: { ...look, rootRel: undefined } }).rows[0];
+  ok(e5.status === 'REFUSED', 'with no way to read the file against the design\'s root, the entrance is not assumed');
+
   const whole = PP.checkPlan(plan(row('a', 'reuse', 'src/engine/load.ts#loadSound'), row('b', 'reuse', 'src/engine/gone.ts#x')), ctx);
   ok(whole.status === 'NOT CHECKED' && whole.confirmed === 1 && whole.notChecked === 1, 'one confirmed and one not checked: the plan is NOT CHECKED, never confirmed');
   const worse = PP.checkPlan(plan(row('a', 'reuse', 'src/engine/gone.ts#x'), row('b', 'new', 'viz')), ctx);
   ok(worse.status === 'REFUSED', 'a refusal outranks a row that could not be looked at');
+  const shown = PP.planLines(PP.checkPlan(plan(row('draw', 'new', 'viz', '', 'r'), row('load', 'reuse', 'src/viz/index.ts#loadSound')), ctx), { file: 'P.md' }).join('\n');
+  ok(/new viz · line/.test(shown) && !/viz \(viz\)/.test(shown) && /reuse src\/viz\/index\.ts#loadSound — in engine · line/.test(shown),
+    'the report never prints a bare new row as <component> (<component>), which reads as the file shape (#834); another home\'s component is printed after it');
   const lines = PP.planLines(PP.checkPlan('# no table\n', ctx), { file: 'P.md' }).join('\n');
   ok(/REFUSED — the plan has no heading named "Placement"/.test(lines) && /\| job \| verdict \| home \| touches \| reason \|/.test(lines), 'no table: refused with the table\'s shape printed as the remedy');
 }
@@ -192,10 +233,13 @@ console.log('\nTHE COMMAND ON REAL TYPESCRIPT — run when STRUCTURE_TS_FROM nam
     // A scoped row through the command (#830): inside confirms, outside refuses with the directories named.
     const scoped = run(planFile('scoped.md', plan(
       row('parse a pattern', 'reuse', 'src/engine/mini/parse.ts#parseMini', 'minilang'),
-      row('parse while loading', 'extend', 'src/engine/audio.ts#loadSound', 'minilang', 'it loads'))), ['--settings', floor(0.8, 'f08.json')]);
-    ok(scoped.code === 1 && /2 jobs · 1 confirmed · 1 refused/.test(scoped.out) && /the home src\/engine\/mini\/parse\.ts is inside it/.test(scoped.out) &&
+      row('parse while loading', 'extend', 'src/engine/audio.ts#loadSound', 'minilang', 'it loads'),
+      row('count a pattern', 'new', 'engine (src/engine/mini/count.ts)', 'minilang', 'rejected src/engine/mini/parse.ts#parseMini (parses one string)'),
+      row('offer the scope', 'extend', 'src/viz/scope.ts', '', 'it draws'))), ['--settings', floor(0.8, 'f08.json')]);
+    ok(scoped.code === 1 && /4 jobs · 2 confirmed · 2 refused/.test(scoped.out) && /the home src\/engine\/mini\/count\.ts is inside it/.test(scoped.out) &&
+      /it defines one top-level symbol: write src\/viz\/scope\.ts#drawScopeSound; to add a new symbol to it, write new viz \(src\/viz\/scope\.ts\)/.test(scoped.out) && /the home src\/engine\/mini\/parse\.ts is inside it/.test(scoped.out) &&
       /minilang is owned by engine only under engine\/mini in the ledger, but the home src\/engine\/audio\.ts is outside them/.test(scoped.out),
-      `a row with within: the home inside confirms, the home outside is refused, exit 1 (exit ${scoped.code})\n${scoped.code !== 1 ? scoped.out : ''}`);
+      `a row with within: the home inside confirms (a new file too), the home outside is refused, a bare file is told its one symbol, exit 1 (exit ${scoped.code})\n${scoped.code !== 1 ? scoped.out : ''}`);
 
     const blind = run(planFile('blind.md', plan(row('load', 'reuse', 'src/engine/audio.ts#loadSound'), row('mix', 'reuse', 'src/mixer/mix.ts#mix'))));
     ok(blind.code === 3 && /NOT CHECKED — 1 of 2 could not be looked at \(none refused\)/.test(blind.out), `a file not in the program: exit 3, its own verdict (exit ${blind.code})`);
