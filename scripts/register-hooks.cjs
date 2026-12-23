@@ -17,6 +17,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { reportInstall } = require('./hook-imports.cjs');
+// Only Node's own modules at load, so it may be required from here without running anything else.
+const IG = require('./install-guard.js');
 
 const HOME = os.homedir();
 const SETTINGS = path.join(HOME, '.claude', 'settings.json');
@@ -307,6 +309,51 @@ function pruneOrphanFiles(removed = REMOVED, hooksDir = HOOKS_DIR) {
   return deleted;
 }
 
+// ── hooks registered through admin settings (#681) ───────────────────────────────────────
+// Which anvi hook files the machine's managed settings run from the locked copy. Only a managed
+// file that root alone can change counts: one the agent could write would let it remove the
+// user registration with nothing in its place. Could not read: an empty set, so the user
+// registration stays (two runs of a hook beat none).
+function managedFiles({ platform = process.platform, read = f => fs.readFileSync(f, 'utf8'), ownership = IG.notRootOwned } = {}) {
+  const dir = IG.MANAGED_DIRS[platform], lock = IG.LOCK_DIRS[platform];
+  if (!dir || !lock) return { files: new Set(), file: null, why: `not built for ${platform}` };
+  const file = path.join(dir, IG.MANAGED_FILE);
+  let text;
+  try { text = read(file); } catch { return { files: new Set(), file, why: 'absent' }; }
+  const why = ownership(file);
+  if (why) return { files: new Set(), file, why: `not root-owned — ${why}` };
+  return { files: IG.managedHookFiles(text, lock), file, why: null };
+}
+// Drop the user registrations of hooks the managed settings run, so none runs twice. Pure on
+// `settings`; groups this emptied are removed, and nothing else is touched.
+function dropManaged(settings, files) {
+  const removed = [];
+  if (!files.size || !settings.hooks || typeof settings.hooks !== 'object' || Array.isArray(settings.hooks)) return removed;
+  for (const event of Object.keys(settings.hooks)) {
+    const list = settings.hooks[event];
+    if (!Array.isArray(list)) continue;
+    const emptied = new Set();
+    for (const g of list) {
+      if (!g || !Array.isArray(g.hooks)) continue;
+      const before = g.hooks.length;
+      g.hooks = g.hooks.filter(h => { const f = [...files].find(x => commandRefsFile(h && h.command, x)); if (f) removed.push({ event, matcher: g.matcher, file: f }); return !f; });
+      if (before && !g.hooks.length) emptied.add(g);
+    }
+    if (emptied.size) { settings.hooks[event] = list.filter(g => !emptied.has(g)); if (!settings.hooks[event].length) delete settings.hooks[event]; }
+  }
+  return removed;
+}
+
+// Every shipped hook registered, except those admin settings run, whose user entries are dropped.
+function registerAll(settings, managed = new Set()) {
+  let added = 0;
+  for (const [event, matcher, file, timeout, cond] of REGISTRATIONS) {
+    if (managed.has(file)) continue;   // run from the locked copy through admin settings (#681)
+    if (ensureHook(settings, event, matcher, file, timeout, cond)) added++;
+  }
+  return { added, dropped: dropManaged(settings, managed) };
+}
+
 function main() {
   if (FILES_ONLY) {
     if (!PRUNE) { console.log('  ⚠ --files-only only applies with --prune; nothing done'); return; }
@@ -327,10 +374,10 @@ function main() {
   let added = 0;
   let prunedRegs = new Set();
   let superseded = { removed: [], examined: 0 };
+  const managed = managedFiles();
+  let dropped = [];
   try {
-    for (const [event, matcher, file, timeout, cond] of REGISTRATIONS) {
-      if (ensureHook(settings, event, matcher, file, timeout, cond)) added++;
-    }
+    ({ added, dropped } = registerAll(settings, managed.files));
     if (PRUNE) prunedRegs = pruneRegistrations(settings);
     superseded = pruneSupersededMatchers(settings);
   } catch (e) {
@@ -339,10 +386,11 @@ function main() {
     process.exit(0);
   }
 
-  if (added > 0 || prunedRegs.size > 0 || superseded.removed.length > 0) {
+  if (added > 0 || prunedRegs.size > 0 || superseded.removed.length > 0 || dropped.length > 0) {
     fs.mkdirSync(path.dirname(SETTINGS), { recursive: true });
     fs.writeFileSync(SETTINGS, JSON.stringify(settings, null, 2) + '\n');
     if (added > 0) console.log(`  ✓ Registered ${added} new hook entr${added === 1 ? 'y' : 'ies'} in settings.json`);
+    for (const d of dropped) console.log(`  ✓ Removed the user registration of ${d.file} (${d.event} "${d.matcher}") — admin settings run it from the locked copy`);
     if (prunedRegs.size > 0) console.log(`  ✓ Pruned ${prunedRegs.size} retired hook registration(s): ${[...prunedRegs].join(', ')}`);
     for (const r of superseded.removed) {
       console.log(`  ✓ Removed ${r.file} from ${r.event} matcher "${r.matcher}" — already covered by "${r.coveredBy}"`);
@@ -353,6 +401,10 @@ function main() {
   // The denominator, always. "0 superseded registrations" from a scan of 5 event lists and
   // the same words from a scan that examined nothing are not the same statement.
   console.log(`  ✓ ${superseded.removed.length} superseded registration(s) across ${superseded.examined} event list(s)`);
+  // Said every run, zero included: which hooks admin settings run, or why none.
+  console.log(managed.files.size
+    ? `  ✓ ${managed.files.size} hook(s) run from the locked copy through admin settings (${managed.file}): ${[...managed.files].join(', ')} — not registered here`
+    : `  ✓ 0 hooks run through admin settings (${managed.file || 'no managed settings path'}: ${managed.why || 'registers none of anvi\'s'})`);
 
   if (PRUNE) {
     const deleted = pruneOrphanFiles();
@@ -375,7 +427,7 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  REGISTRATIONS, REMOVED, ensureHook, normMatcher, commandRefsFile,
+  REGISTRATIONS, REMOVED, ensureHook, managedFiles, dropManaged, registerAll, normMatcher, commandRefsFile,
   pruneRegistrations, pruneOrphanFiles,
   matcherTools, matcherSupersedes, pruneSupersededMatchers,
 };
