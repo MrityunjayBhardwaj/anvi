@@ -3,6 +3,7 @@
 //
 //   node install-guard.js <commit> [--repo <anvi checkout>] [--expect <digest>]
 //   node install-guard.js --status
+//   node install-guard.js --register [--expect <digest>]
 //
 // The guard's code — hooks/ and scripts/ — is a checkout the agent edits every day. Its locked copy
 // lives in <lock dir>/guard, root-owned, and changes only here: one commit at a time, never a
@@ -31,6 +32,26 @@
 // THE FIRST INSTALL TRUSTS THE CHECKOUT'S INSTALLER. There is no copy yet to run. As root, a
 // checkout installer refuses unless its own bytes are the requested commit's — it installs only a
 // version of itself the review covered. Every later install is printed to run the installed copy.
+//
+// REGISTERED THROUGH ADMIN SETTINGS (#681). The locked copy holds nothing until it is what runs.
+// --register writes Claude Code's managed settings (macOS: /Library/Application Support/ClaudeCode/
+// managed-settings.json, root-owned), registering the three structure hooks to run from the locked
+// copy, on anvi's own node, in an emptied environment. Observed 2026-12-23 (Claude Code, macOS): a
+// hook command runs under /bin/sh -c with the session's whole environment, and an `env` key in a
+// settings file reaches it — NODE_OPTIONS=--require <file> set that way ran the file inside an
+// existing hook. `/usr/bin/env -i HOME="$HOME" PATH=…` left the hook HOME, PATH and one macOS
+// variable. The hooks read their input from stdin and nothing else from the environment that
+// decides a refusal (ANVI_LOCK_DIR is ignored where a lock exists). HOME still comes from the
+// session: it locates the user's registry, cache and notices, never the locked registry.
+// PATH lists the system's directories first, so git and sh are the system's; Homebrew's and
+// /usr/local's come after, for gh, which the merge hook asks about the pull request — a known
+// trust point (those directories are the user's).
+// One file per machine: a managed-settings.json that is not anvi's is never touched; the step
+// prints what to ask the machine's admin to add. Run as root, only the installed copy registers,
+// only on the reviewed digest, and only on anvi's own node. Opt-in: nothing registers unless the
+// owner runs it. macOS only; Linux (/etc/claude-code/) and Windows are noted, not built.
+// The user registrations are dropped by scripts/register-hooks.cjs, which skips any hook this file
+// registers (so a later install never adds the second copy back).
 //
 // Exit: 0 installed (or status) · 1 refused, with the reason · 2 usage · 3 needs the owner.
 'use strict';
@@ -71,6 +92,127 @@ function notRootOwned(p, { lstat = fs.lstatSync, realpath = fs.realpathSync } = 
     if (!st.isSymbolicLink() && (st.mode & 0o022)) return `${q} is writable by its group or by others`;
   }
   return null;
+}
+
+// ── registration through admin settings (#681) ─────────────────────────────────────────────
+const MANAGED_DIRS = { darwin: '/Library/Application Support/ClaudeCode' };
+const MANAGED_FILE = 'managed-settings.json';
+// The same rows as scripts/register-hooks.cjs's REGISTRATIONS for these files; a test holds them equal.
+const MANAGED_HOOKS = [
+  ['PreToolUse', 'Write|Edit|MultiEdit', 'structure-guard-hook.js', 10],
+  ['PreToolUse', 'Bash', 'structure-merge-hook.js', 60, 'Bash(gh pr merge:*)'],
+  ['PostToolUse', 'Bash', 'structure-bash-hook.js', 10],
+];
+const HOOK_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin';
+const managedCommand = (lockDir, file) =>
+  `/usr/bin/env -i HOME="$HOME" PATH=${HOOK_PATH} ${shellWord(nodeOf(lockDir))} ${shellWord(path.join(guardDirOf(lockDir), 'hooks', file))}`;
+function managedSettings(lockDir) {
+  const hooks = {};
+  for (const [event, matcher, file, timeout, cond] of MANAGED_HOOKS) {
+    const list = hooks[event] = hooks[event] || [];
+    list.push({ matcher, hooks: [{ type: 'command', ...(cond ? { if: cond } : {}), command: managedCommand(lockDir, file), timeout }] });
+  }
+  return JSON.stringify({ hooks }, null, 2) + '\n';
+}
+// Is this managed file one anvi wrote? Only a `hooks` key, and every command one of ours for this
+// lock directory. Anything else is someone else's file, and is left alone.
+function isAnvis(text, lockDir) {
+  let j;
+  try { j = JSON.parse(text); } catch { return false; }
+  if (!j || typeof j !== 'object' || Array.isArray(j) || Object.keys(j).join() !== 'hooks' || !j.hooks || typeof j.hooks !== 'object') return false;
+  const ours = new Set(MANAGED_HOOKS.map(r => managedCommand(lockDir, r[2])));
+  const cmds = [];
+  for (const list of Object.values(j.hooks)) for (const g of Array.isArray(list) ? list : []) for (const h of (g && Array.isArray(g.hooks) ? g.hooks : [])) cmds.push(h && h.command);
+  return cmds.length > 0 && cmds.every(c => ours.has(c));
+}
+// Which hook files a managed file registers from this lock directory, exactly as --register writes
+// them. register-hooks.cjs drops the user registrations of these, and only these.
+function managedHookFiles(text, lockDir) {
+  let j;
+  try { j = JSON.parse(text); } catch { return new Set(); }
+  const out = new Set();
+  const lists = j && j.hooks && typeof j.hooks === 'object' ? j.hooks : {};
+  for (const [event, matcher, file] of MANAGED_HOOKS) {
+    const want = managedCommand(lockDir, file);
+    if ((Array.isArray(lists[event]) ? lists[event] : []).some(g => g && g.matcher === matcher && Array.isArray(g.hooks) && g.hooks.some(h => h && h.command === want))) out.add(file);
+  }
+  return out;
+}
+// Does the locked copy load on its own? Every module the three hooks reach by a literal relative
+// require must be a file of the copy, and the copy's node must load all three from an emptied
+// environment. Modules found by a computed path are listed, never followed: the project's
+// TypeScript (loaded from the project, so its code runs in the guard — a known trust point), a
+// registry entry's extractor, and anvi-identity.js (the copy's own, beside it).
+function loadCheck(lockDir, { spawn = spawnSync } = {}) {
+  const guard = guardDirOf(lockDir);
+  const seen = new Set(), missing = [];
+  const queue = MANAGED_HOOKS.map(r => path.join(guard, 'hooks', r[2]));
+  while (queue.length) {
+    const file = queue.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch { missing.push(path.relative(guard, file)); continue; }
+    for (const m of text.matchAll(/require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)) {
+      let p = path.resolve(path.dirname(file), m[1]);
+      if (!/\.(c?js|json)$/.test(p)) p += '.js';
+      if (!p.startsWith(guard + path.sep) || !fs.existsSync(p)) { missing.push(`${path.relative(guard, file)} → ${m[1]}`); continue; }
+      queue.push(p);
+    }
+  }
+  if (missing.length) return { why: `the locked copy does not hold what its hooks require: ${missing.slice(0, 5).join(', ')}`, modules: seen.size };
+  const script = MANAGED_HOOKS.map(r => `require(${JSON.stringify(path.join(guard, 'hooks', r[2]))});`).join(' ');
+  const r = spawn('/usr/bin/env', ['-i', `PATH=${HOOK_PATH}`, nodeOf(lockDir), '-e', script], { cwd: '/', encoding: 'utf8', timeout: 20000 });
+  if (r.status !== 0) return { why: `the locked copy's node does not load the hooks on their own (exit ${r.status}): ${String(r.stderr || r.error || '').trim().split('\n').slice(-1)[0]}`, modules: seen.size };
+  return { why: null, modules: seen.size };
+}
+
+function register(a, { root, lockDir, guard, installed, out, stop, ownership, runtime, self, managedDir, platform }) {
+  const mdir = managedDir || MANAGED_DIRS[platform];
+  if (!mdir) return stop(`registering through admin settings is built for macOS only; on ${platform} it is noted, not built (Linux reads /etc/claude-code/managed-settings.json)`);
+  const file = path.join(mdir, MANAGED_FILE);
+  const runner = path.join(guard, 'scripts', 'install-guard.js');
+  out(`install-guard: register the structure hooks through admin settings — ${file}`);
+  if (!installed) return stop(`no guard is installed in ${guard} — install one first: node install-guard.js <commit>`);
+  for (const p of [nodeOf(lockDir), path.join(guard, 'VERSION.json'), runner, ...MANAGED_HOOKS.map(r => path.join(guard, 'hooks', r[2]))]) {
+    const why = ownership(p);
+    if (why) return stop(`${p} is not something only root can change — ${why}`);
+  }
+  if (!/function register\(/.test(readOr(runner, ''))) return stop(`the installed copy (${installed.commit.slice(0, 12)}) predates --register — install a version that has it first: node install-guard.js <commit>`);
+  const loads = loadCheck(lockDir);
+  if (loads.why) return stop(loads.why);
+  out(`  loads on its own: ${loads.modules} files — the ${MANAGED_HOOKS.length} hooks and every module they require — all in the locked copy, loaded by its node from an emptied environment`);
+  const content = managedSettings(lockDir);
+  const digest = sha256(content).slice(0, 16);
+  const existing = readOr(file, null);
+  out(`  installed guard: ${installed.commit.slice(0, 12)} (installed ${installed.installed}), on ${nodeOf(lockDir)}`);
+  if (existing !== null && existing === content) { out('install-guard: nothing to register — the managed settings already run the locked copy.'); return 0; }
+  if (existing !== null && !isAnvis(existing, lockDir)) {
+    out(`  ${file} exists and is not anvi's. It is one file per machine, so it is left untouched.`);
+    out(`  Ask the machine's admin to add these hooks to it (merged into its "hooks"):\n${content.trimEnd().split('\n').map(l => '    ' + l).join('\n')}`);
+    return stop(`${file} is someone else's — nothing was written`);
+  }
+  out(`  ${existing === null ? 'writes' : 'replaces anvi\'s earlier'} ${file}:\n${content.trimEnd().split('\n').map(l => '    ' + l).join('\n')}`);
+  out(`  digest: ${digest}`);
+  if (!root) {
+    out(`To register it, the owner runs:\n  sudo ${CLEAN_ENV} ${shellWord(nodeOf(lockDir))} ${shellWord(runner)} --register --expect ${digest}`);
+    out(`Then, without sudo, drop the user registrations so the hooks do not run twice:\n  node ${shellWord(path.join(path.resolve(__dirname, '..'), 'scripts', 'register-hooks.cjs'))}`);
+    out(`To undo it: sudo rm ${shellWord(file)}, then run register-hooks.cjs again to restore the user registrations.`);
+    return 3;
+  }
+  if (path.resolve(self) !== path.resolve(runner)) return stop(`as root, only the installed copy registers (${runner}), not ${self}`);
+  if (a.expect !== digest) return stop(`--expect ${a.expect || '(none)'} does not match ${digest} — the settings are not the ones reviewed`);
+  const rt = runtime(lockDir, { version: installed.node });   // the Node the installed copy was installed for
+  if (rt) return stop(`run as root, this runs only on anvi's own node — ${rt}`);
+  fs.mkdirSync(mdir, { recursive: true, mode: 0o755 });
+  fs.chmodSync(mdir, 0o755);
+  const tmp = `${file}.new-${process.pid}`;
+  fs.writeFileSync(tmp, content, { mode: 0o644 });
+  fs.chmodSync(tmp, 0o644);
+  fs.renameSync(tmp, file);
+  if (readOr(file, null) !== content) return stop(`${file} does not read back as written`);
+  out(`install-guard: registered — ${MANAGED_HOOKS.length} hooks in ${file} run the locked copy ${installed.commit.slice(0, 12)}. Now run register-hooks.cjs without sudo to drop the user registrations.`);
+  return 0;
 }
 
 const sha256 = b => crypto.createHash('sha256').update(b).digest('hex');
@@ -209,7 +351,7 @@ function runtimeState(lockDir, pin, { execPath = process.execPath, version = pro
 }
 
 function main(argv, { isRoot = () => process.getuid && process.getuid() === 0, dir, out = console.log, git: makeGit = gitRunner, self = __filename,
-  runtime = runtimeState, ownership = notRootOwned, owner = repo => { const st = fs.statSync(repo); return { uid: st.uid, gid: st.gid }; } } = {}) {
+  runtime = runtimeState, ownership = notRootOwned, owner = repo => { const st = fs.statSync(repo); return { uid: st.uid, gid: st.gid }; }, managedDir = null, platform = process.platform } = {}) {
   const root = isRoot();
   const lockDir = dir || lockDirFor(root);
   if (!lockDir) { out(`install-guard: no lock directory is defined for ${process.platform}`); return 1; }
@@ -221,6 +363,7 @@ function main(argv, { isRoot = () => process.getuid && process.getuid() === 0, d
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     if (k === '--status') { a.status = true; continue; }
+    if (k === '--register') { a.register = true; continue; }
     if (k === '--repo' || k === '--expect') {
       const v = argv[i + 1];
       if (v === undefined || v.startsWith('--')) { out(`install-guard: ${k} needs a value`); return 2; }
@@ -239,7 +382,11 @@ function main(argv, { isRoot = () => process.getuid && process.getuid() === 0, d
     out(`  ${why ? `NOT root-owned — ${why} — so this copy holds nothing against you` : 'root-owned'}`);
     return 0;
   }
-  if (a.rest.length !== 1) { out('usage: install-guard.js <commit> [--repo <anvi checkout>] [--expect <digest>] | --status'); return 2; }
+  if (a.register) {
+    if (a.rest.length) { out('usage: install-guard.js --register [--expect <digest>] (it registers the installed copy; name no commit)'); return 2; }
+    return register(a, { root, lockDir, guard, installed, out, stop, ownership, runtime, self, managedDir, platform });
+  }
+  if (a.rest.length !== 1) { out('usage: install-guard.js <commit> [--repo <anvi checkout>] [--expect <digest>] | --register [--expect <digest>] | --status'); return 2; }
 
   const repo = a.repo ? path.resolve(a.repo) : path.resolve(__dirname, '..');
   let as = null;
@@ -340,6 +487,6 @@ function main(argv, { isRoot = () => process.getuid && process.getuid() === 0, d
   return 0;
 }
 
-module.exports = { main, CLEAN_ENV, blobId, gitRunner, commitFiles, readObjects, pinOf, nodeSteps, notRootOwned, READ_ONLY, LOCK_DIRS };
+module.exports = { main, CLEAN_ENV, MANAGED_DIRS, MANAGED_FILE, MANAGED_HOOKS, HOOK_PATH, managedCommand, loadCheck, managedSettings, isAnvis, managedHookFiles, blobId, gitRunner, commitFiles, readObjects, pinOf, nodeSteps, notRootOwned, READ_ONLY, LOCK_DIRS };
 
 if (require.main === module) process.exit(main(process.argv.slice(2)));

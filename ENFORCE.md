@@ -1814,8 +1814,8 @@ loosened until it stops firing guards nothing.
   way; `go` records a go for a locked check's file in the lock directory; `status` reads it. The
   hooks (`hooks/structure-lock.js`) judge a locked package by its locked entry alone: a user entry
   for it, a deeper user entry, or a go in the user's state directory changes nothing. Every other
-  package keeps the user registry. Not covered: the hooks' registration (#681) — their code has an
-  installed copy (below) that runs only once registered — the graph cache and shadow log, and files written through the shell. Observed on stave's
+  package keeps the user registry. The hooks' registration is covered once the owner runs
+  `install-guard.js --register` (#681, below); until then their code is the checkout's. Not covered: the graph cache and shadow log, and files written through the shell. Observed on stave's
   real files in a sandbox lock: the check file refused with the `sudo` go, an ordinary file judged
   by the locked adapter copy (version `23da96fd2f1d`, 237 ms), the same edit allowed with the lock
   taken away, and a go in the user's state directory ignored.
@@ -1839,7 +1839,32 @@ loosened until it stops firing guards nothing.
   Only plain files install: a symbolic link (a blob to git) is refused by name. Every later `sudo`
   command — this one's, `structure-lock.js`'s, and the hook's go — names the installed copy. The
   session banner names the installed commit (`🔒 GUARD: installed copy …`), and says when the copy
-  is not root-owned. Nothing runs from the copy until #681 registers it.
+  is not root-owned. Nothing runs from the copy until it is registered (#681, next).
+- **The structure hooks run from the locked copy, registered through admin settings (#681).**
+  `install-guard.js --register` writes Claude Code's managed settings
+  (`/Library/Application Support/ClaudeCode/managed-settings.json`, root-owned, 0644) registering
+  `structure-guard-hook.js`, `structure-merge-hook.js` and `structure-bash-hook.js` with the
+  same events, matchers, timeouts and `if` as `scripts/register-hooks.cjs` (a test holds them
+  equal), each as `/usr/bin/env -i HOME="$HOME" PATH=<system dirs>:/opt/homebrew/bin:/usr/local/bin
+  <lock dir>/node/bin/node <lock dir>/guard/hooks/<hook>`. **Why the emptied environment:**
+  observed 2026-12-23, a hook command runs under `/bin/sh -c` with the session's whole
+  environment, and a settings file's `env` key reaches it — `NODE_OPTIONS=--require <file>` set
+  that way ran the file inside an existing hook; under `env -i` the hook saw HOME, PATH and one
+  macOS variable. The hooks read their input from stdin; HOME still comes from the session and
+  locates the user's registry, cache and notices, never the locked registry. `gh`, which the merge
+  hook asks about the pull request, is found in the user's Homebrew or /usr/local directory — a
+  known trust point. Run without root it writes nothing and prints the file, its digest, the
+  `sudo` command, the next step and the undo (`sudo rm` the file); as root it registers only from
+  the installed copy, on that digest, on anvi's own node, and only when the installed copy has
+  `--register`. **One file per machine:** a managed file that is not anvi's (any key but `hooks`,
+  or any command not one of ours) is left untouched, and the hooks to ask its admin to add are
+  printed; an earlier anvi file is reviewed as a replacement. `register-hooks.cjs` then skips the
+  hooks a root-owned managed file runs exactly so, and drops their user registrations, so none runs
+  twice and a later install never adds the second copy back; a managed file root does not own counts
+  for nothing. Opt-in: nothing registers unless the owner runs it. macOS only; Linux
+  (`/etc/claude-code/managed-settings.json`) and Windows are noted, not built. To be observed on the
+  real machine after the owner's step: the managed hooks run beside the user's own hooks, and a
+  user-level `disableAllHooks` does not stop them (#600 showed it for project and `--settings`).
 - **The lock runs on its own node (#685).** The user's node (Homebrew's, nvm's) is a file the agent
   can replace, and a replaced node would run the owner's password as the agent's code. Each
   version pins one Node release in `scripts/guard-node.json` (version and sha256 per platform,
