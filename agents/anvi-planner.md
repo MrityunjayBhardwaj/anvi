@@ -153,7 +153,7 @@ already does this? who owns what it touches?), and give it exactly one verdict:
 |---|---|---|---|
 | extend | add to an existing symbol | `<file>#<name>` | why that symbol owns this job (required) |
 | reuse | call an existing symbol | `<file>#<name>` | optional |
-| new | found a new home | the component it sits in | the candidates you rejected and why (required) |
+| new | found a new home | the component and its file: `<component> (<file>)`, or `<component> (<file>#<name>)` | the candidates you rejected and why (required) |
 
 Put the table in PLAN.md under a heading named **Placement**, one row per job, with these columns:
 
@@ -164,10 +164,16 @@ Put the table in PLAN.md under a heading named **Placement**, one row per job, w
 |-----|---------|------|---------|--------|
 | serialise records of type X | reuse | src/records/serialise.ts#serialise | - | |
 | write the file | extend | src/export/out.ts#writeOut | fs | the export path writes every file |
-| expose the action | new | ui | - | rejected src/ui/menu.ts#items (menus only, no actions) |
+| expose the action | new | ui (src/ui/actions.ts#exportCsv) | - | rejected src/ui/menu.ts#items (menus only, no actions) |
+| offer it to other areas | extend | src/ui/index.ts | - | the area's entrance in the design |
 ```
 
 - `home` paths are relative to the package; the name is a top-level function, export or module state.
+- A `new` row names its file. The bare component is still accepted, but it cannot be compared with a
+  library owned only under some directories, and at edit time it covers every export in the component.
+- To add an export to an area's **entrance** (the file the design names as the way in), write
+  `extend <the entrance file>` with no name; the name is placed by the row that creates it. Any other
+  file is named with its symbol.
 - `touches` lists the ledger resources the job touches (a library, a state `<file>#<name>`, a syntax
   row `<pkg>#<member>`, a registry or door id), comma-separated, `-` for none. Where the project's
   ledger names an owner for one, the home must sit in that owner: the plan checker refuses it otherwise.

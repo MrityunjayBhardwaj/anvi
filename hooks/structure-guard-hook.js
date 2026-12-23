@@ -463,8 +463,12 @@ function placementRead({ PP, stateDir, sessionId, owner, home, pkgName, design, 
     return { ...none, plan, ms: Date.now() - t0, notices: [[tag, `structure guard: NOT MEASURED in ${pkgName} — the graph carries no exports (an extractor that does not read them), so an export the plan does not place is not being looked for; that is not "placed".`]] };
   const before = graph.proposedIsNew ? new Set() : graph.exportedBefore;
   const added = [...(graph.exported.get(rel) || [])].filter(n => !before.has(n)).sort();
-  const component = R.componentOf(design, design.root ? String(design.root).replace(/\/+$/, '') + '/' : '')(rel);
-  const unplaced = PP.unplaced(inForce.rows, { rel, component, added, isNew: !!graph.proposedIsNew });
+  const root = design.root ? String(design.root).replace(/\/+$/, '') + '/' : '';
+  const component = R.componentOf(design, root)(rel);
+  // The file is its component's declared entrance (#695): a re-export there is placed by the row that places the name (#834).
+  const ent = component && design.components && design.components[component] && design.components[component].entrance;
+  const entrance = !!(ent && Array.isArray(ent.files) && rel.startsWith(root) && ent.files.map(String).includes(rel.slice(root.length)));
+  const unplaced = PP.unplaced(inForce.rows, { rel, component, added, isNew: !!graph.proposedIsNew, entrance });
   const out = new Set(unplaced.map(u => u.name));
   return { plan, unplaced, seen: added.map(name => ({ name, placed: !out.has(name) })), ms: Date.now() - t0,
     notices: unplaced.map(u => [placementNoticeKind(plan, rel, u.name), placementNoticeText(pkgName, rel, component, u, inForce.record, home)]) };
