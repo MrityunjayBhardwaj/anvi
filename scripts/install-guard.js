@@ -35,8 +35,8 @@
 //
 // REGISTERED THROUGH ADMIN SETTINGS (#681). The locked copy holds nothing until it is what runs.
 // --register writes Claude Code's managed settings (macOS: /Library/Application Support/ClaudeCode/
-// managed-settings.json, root-owned), registering the three structure hooks to run from the locked
-// copy, on anvi's own node, in an emptied environment. Observed 2026-12-23 (Claude Code, macOS): a
+// managed-settings.json, root-owned), registering the structure guard, and every hook that loads it, to run
+// from the locked copy, on anvi's own node, in an emptied environment. Observed 2026-12-23 (Claude Code, macOS): a
 // hook command runs under /bin/sh -c with the session's whole environment, and an `env` key in a
 // settings file reaches it — NODE_OPTIONS=--require <file> set that way ran the file inside an
 // existing hook. `/usr/bin/env -i HOME="$HOME" PATH=…` left the hook HOME, PATH and one macOS
@@ -98,8 +98,14 @@ function notRootOwned(p, { lstat = fs.lstatSync, realpath = fs.realpathSync } = 
 const MANAGED_DIRS = { darwin: '/Library/Application Support/ClaudeCode' };
 const MANAGED_FILE = 'managed-settings.json';
 // The same rows as scripts/register-hooks.cjs's REGISTRATIONS for these files; a test holds them equal.
+// WHICH HOOKS: the structure guard and every registered hook whose literal requires reach it — a hook
+// that loads the guard's code runs that code, so a copy of it the agent can edit would decide there
+// (#838: the write-scope guard loaded the checkout's guard on every edit, observed 2026-12-24). A test
+// derives this set from the hooks' requires and holds this list equal to it. The session-start hooks
+// load only structure-lock.js, to print the banner and the area; they refuse nothing.
 const MANAGED_HOOKS = [
   ['PreToolUse', 'Write|Edit|MultiEdit', 'structure-guard-hook.js', 10],
+  ['PreToolUse', 'Write|Edit|MultiEdit', 'write-scope-guard.js', 10],
   ['PreToolUse', 'Bash', 'structure-merge-hook.js', 60, 'Bash(gh pr merge:*)'],
   ['PostToolUse', 'Bash', 'structure-bash-hook.js', 10],
 ];
@@ -138,8 +144,8 @@ function managedHookFiles(text, lockDir) {
   }
   return out;
 }
-// Does the locked copy load on its own? Every module the three hooks reach by a literal relative
-// require must be a file of the copy, and the copy's node must load all three from an emptied
+// Does the locked copy load on its own? Every module the managed hooks reach by a literal relative
+// require must be a file of the copy, and the copy's node must load all of them from an emptied
 // environment. Modules found by a computed path are listed, never followed: the project's
 // TypeScript (loaded from the project, so its code runs in the guard — a known trust point), a
 // registry entry's extractor, and anvi-identity.js (the copy's own, beside it).
