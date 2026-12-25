@@ -2,6 +2,8 @@
 // Test: the structure hooks run from the locked copy, registered through admin settings (#681).
 //
 // What is held here:
+//   · the managed hooks are the structure guard and every registered hook that loads it, derived
+//     here from the hooks' own requires (#838), so a hook that starts loading the guard is caught;
 //   · the registered command runs the locked copy on anvi's own node in an emptied environment —
 //     run through /bin/sh as Claude Code runs a hook, a NODE_OPTIONS=--require planted in the
 //     session does not load (and, as a control, does load in a plain `node` command);
@@ -32,14 +34,38 @@ const LOCK = path.join(DIR, 'lock dir');          // a space, as in /Library/App
 const MANAGED = path.join(DIR, 'ClaudeCode');
 const put = (f, text, mode) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); if (mode) fs.chmodSync(f, mode); };
 
+console.log('\nWHICH HOOKS ARE MANAGED (#838):');
+{
+  // The literal relative requires of a shipped hook, followed through hooks/.
+  const reach = start => {
+    const seen = new Set(), queue = [start];
+    while (queue.length) {
+      const f = queue.pop();
+      if (seen.has(f)) continue;
+      seen.add(f);
+      let text = '';
+      try { text = fs.readFileSync(path.join(ROOT, 'hooks', f), 'utf8'); } catch { continue; }
+      for (const m of text.matchAll(/require\(\s*['"]\.\/([^'"]+)['"]\s*\)/g)) queue.push(/\.(c?js|json)$/.test(m[1]) ? m[1] : m[1] + '.js');
+    }
+    return seen;
+  };
+  const registered = [...new Set(RH.REGISTRATIONS.map(r => r[2]))];
+  const derived = registered.filter(f => reach(f).has('structure-guard-hook.js')).sort();
+  const managed = [...new Set(IG.MANAGED_HOOKS.map(m => m[2]))].sort();
+  ok(registered.length > 10 && derived.includes('structure-guard-hook.js'), `examined ${registered.length} registered hooks; the guard itself is among those that reach it`);
+  ok(derived.join() === managed.join(), `the managed hooks are exactly the registered hooks that load the structure guard (derived: ${derived.join(', ')}; managed: ${managed.join(', ')})`);
+  ok(derived.includes('write-scope-guard.js'), 'must: the write-scope guard, which loads the guard on every edit, is managed');
+  ok(!derived.includes('session-area-start.js') && reach('session-area-start.js').has('structure-lock.js'), 'must-not: a session-start hook that loads only structure-lock.js (the banner) is not managed');
+}
+
 console.log('\nTHE REGISTERED COMMAND:');
 {
   const rows = Object.fromEntries(RH.REGISTRATIONS.filter(r => IG.MANAGED_HOOKS.some(m => m[2] === r[2] && m[0] === r[0])).map(r => [`${r[0]} ${r[2]}`, JSON.stringify(r)]));
-  ok(IG.MANAGED_HOOKS.length === 3 && IG.MANAGED_HOOKS.every(m => rows[`${m[0]} ${m[2]}`] === JSON.stringify(m)),
-    'the three managed rows are register-hooks.cjs\'s own rows for those files: event, matcher, timeout and `if`');
+  ok(IG.MANAGED_HOOKS.length === 4 && IG.MANAGED_HOOKS.every(m => rows[`${m[0]} ${m[2]}`] === JSON.stringify(m)),
+    'the four managed rows are register-hooks.cjs\'s own rows for those files: event, matcher, timeout and `if`');
   const s = JSON.parse(IG.managedSettings(LOCK));
   const cmds = Object.values(s.hooks).flat().flatMap(g => g.hooks.map(h => h.command));
-  ok(Object.keys(s).join() === 'hooks' && cmds.length === 3 && cmds.every(c => c.startsWith('/usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin:') && c.includes(`'${path.join(LOCK, 'node', 'bin', 'node')}'`) && c.includes(`'${path.join(LOCK, 'guard', 'hooks')}/`)),
+  ok(Object.keys(s).join() === 'hooks' && cmds.length === 4 && cmds.every(c => c.startsWith('/usr/bin/env -i HOME="$HOME" PATH=/usr/bin:/bin:') && c.includes(`'${path.join(LOCK, 'node', 'bin', 'node')}'`) && c.includes(`'${path.join(LOCK, 'guard', 'hooks')}/`)),
     'each command empties the environment and runs the locked node on the locked copy, paths quoted');
   ok(s.hooks.PreToolUse.find(g => g.matcher === 'Bash').hooks[0].if === 'Bash(gh pr merge:*)', 'the merge hook keeps its `if` filter');
 
@@ -71,7 +97,7 @@ console.log('\nWHOSE MANAGED FILE:');
   ok(!IG.isAnvis(JSON.stringify(other), LOCK), 'a file with someone else\'s hook beside ours is not anvi\'s');
   ok(!IG.isAnvis('{ not json', LOCK) && !IG.isAnvis(IG.managedSettings(path.join(DIR, 'elsewhere')), LOCK), 'unreadable, or for another lock directory: not anvi\'s');
   const files = IG.managedHookFiles(mine, LOCK);
-  ok([...files].sort().join() === 'structure-bash-hook.js,structure-guard-hook.js,structure-merge-hook.js', 'all three are read back as run by admin settings');
+  ok([...files].sort().join() === 'structure-bash-hook.js,structure-guard-hook.js,structure-merge-hook.js,write-scope-guard.js', 'all four are read back as run by admin settings');
   const loose = JSON.parse(mine); loose.hooks.PreToolUse[0].hooks[0].command = `node '${path.join(LOCK, 'guard', 'hooks', 'structure-guard-hook.js')}'`;
   ok(!IG.managedHookFiles(JSON.stringify(loose), LOCK).has('structure-guard-hook.js'), 'must-not: the locked file run WITHOUT the emptied environment is not counted as managed');
 }
@@ -111,7 +137,7 @@ console.log('\nTHE REGISTER STEP:');
   ok(r.code === 1 && /does not load the hooks on their own \(exit 1\)/.test(r.out), `a module that throws on load: refused (${r.out.split('\n').pop()})`);
   put(path.join(LOCK, 'guard', 'hooks', 'merge-area.js'), 'module.exports = {};\n');
   r = run(['--register']);
-  ok(/loads on its own: 4 files — the 3 hooks and every module they require/.test(r.out), `a copy that loads: said, with the count (${(r.out.match(/loads on its own.*/) || [''])[0]})`);
+  ok(/loads on its own: 5 files — the 4 hooks and every module they require/.test(r.out), `a copy that loads: said, with the count (${(r.out.match(/loads on its own.*/) || [''])[0]})`);
 
   r = run(['--register']);
   const digest = (/digest: ([0-9a-f]{16})/.exec(r.out) || [])[1];
@@ -165,7 +191,7 @@ console.log('\nTHE USER REGISTRATIONS:');
 
   const text = IG.managedSettings(IG.LOCK_DIRS.darwin);
   const at = (o = {}) => RH.managedFiles({ platform: 'darwin', read: () => text, ownership: () => null, ...o });
-  ok(at().files.size === 3 && at().why === null, 'a root-owned managed file of anvi\'s: three hooks managed');
+  ok(at().files.size === 4 && at().why === null, 'a root-owned managed file of anvi\'s: four hooks managed');
   ok(at({ ownership: () => 'owned by uid 501, not root' }).files.size === 0 && /not root-owned/.test(at({ ownership: () => 'x' }).why), 'must-not: a managed file root does not own counts for nothing, so the user registrations stay');
   ok(at({ read: () => { throw new Error('ENOENT'); } }).files.size === 0 && at({ read: () => { throw new Error('ENOENT'); } }).why === 'absent', 'no managed file: none managed, said as absent');
   ok(RH.managedFiles({ platform: 'linux', read: () => text, ownership: () => null }).files.size === 0, 'Linux: none managed (not built)');

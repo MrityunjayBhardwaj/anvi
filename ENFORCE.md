@@ -1843,10 +1843,15 @@ loosened until it stops firing guards nothing.
 - **The structure hooks run from the locked copy, registered through admin settings (#681).**
   `install-guard.js --register` writes Claude Code's managed settings
   (`/Library/Application Support/ClaudeCode/managed-settings.json`, root-owned, 0644) registering
-  `structure-guard-hook.js`, `structure-merge-hook.js` and `structure-bash-hook.js` with the
-  same events, matchers, timeouts and `if` as `scripts/register-hooks.cjs` (a test holds them
+  `structure-guard-hook.js`, `write-scope-guard.js`, `structure-merge-hook.js` and
+  `structure-bash-hook.js` with the same events, matchers, timeouts and `if` as `scripts/register-hooks.cjs` (a test holds them
   equal), each as `/usr/bin/env -i HOME="$HOME" PATH=<system dirs>:/opt/homebrew/bin:/usr/local/bin
-  <lock dir>/node/bin/node <lock dir>/guard/hooks/<hook>`. **Why the emptied environment:**
+  <lock dir>/node/bin/node <lock dir>/guard/hooks/<hook>`. **Which hooks:** the structure guard and
+  every registered hook whose requires reach it, derived by a test from the hooks' own requires and
+  held equal to the list (#838). A hook that loads the guard runs its code: observed 2026-12-24, a
+  marker planted in the checkout's `structure-guard-hook.js` ran once per edit, from the write-scope
+  guard, while the structure guard itself ran the locked copy. The session-start hooks load only
+  `structure-lock.js`, to print the banner and the area, and refuse nothing. **Why the emptied environment:**
   observed 2026-12-23, a hook command runs under `/bin/sh -c` with the session's whole
   environment, and a settings file's `env` key reaches it — `NODE_OPTIONS=--require <file>` set
   that way ran the file inside an existing hook; under `env -i` the hook saw HOME, PATH and one
@@ -1862,9 +1867,11 @@ loosened until it stops firing guards nothing.
   hooks a root-owned managed file runs exactly so, and drops their user registrations, so none runs
   twice and a later install never adds the second copy back; a managed file root does not own counts
   for nothing. Opt-in: nothing registers unless the owner runs it. macOS only; Linux
-  (`/etc/claude-code/managed-settings.json`) and Windows are noted, not built. To be observed on the
-  real machine after the owner's step: the managed hooks run beside the user's own hooks, and a
-  user-level `disableAllHooks` does not stop them (#600 showed it for project and `--settings`).
+  (`/etc/claude-code/managed-settings.json`) and Windows are noted, not built. Observed on this machine
+  2026-12-24 (#681): the managed hooks run beside the user's own hooks, and `disableAllHooks` given
+  with `--settings` silenced every user hook but not the managed one. The same in user settings
+  themselves was not observed: a temporary `CLAUDE_CONFIG_DIR` has no login, and the real file
+  would silence every live session.
 - **The lock runs on its own node (#685).** The user's node (Homebrew's, nvm's) is a file the agent
   can replace, and a replaced node would run the owner's password as the agent's code. Each
   version pins one Node release in `scripts/guard-node.json` (version and sha256 per platform,

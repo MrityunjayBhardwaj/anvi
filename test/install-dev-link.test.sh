@@ -24,8 +24,10 @@ ok(){ if eval "$1"; then echo "  ✓ $2"; PASS=$((PASS+1)); else echo "  ✗ $2"
 
 T="$(mktemp -d)"; T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
-HOOK=structure-guard-hook.js
-[ -f "$REPO/hooks/$HOOK" ] || HOOK="$(cd "$REPO/hooks" && ls *.js | head -1)"
+# The hook the runs check: a registered hook no admin settings file can take. The admin file is
+# machine-wide, outside the scratch HOME, and register-hooks.cjs rightly skips the hooks it runs
+# (#681), so a managed hook reads "not registered" on a machine that registers them (#839).
+HOOK="$(cd "$REPO" && node -e 'const IG=require("./scripts/install-guard.js"),RH=require("./scripts/register-hooks.cjs");const m=new Set(IG.MANAGED_HOOKS.map(r=>r[2]));const h=RH.REGISTRATIONS.map(r=>r[2]).find(f=>!m.has(f)&&f.endsWith(".js")&&require("fs").existsSync("hooks/"+f));if(!h)process.exit(1);console.log(h)')" || { echo "  ✗ no registered hook outside the managed ones to check"; exit 1; }
 
 # A fingerprint of every file the copy path could write into, so "this checkout was not
 # touched" is measured rather than assumed.
