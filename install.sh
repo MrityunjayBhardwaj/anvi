@@ -708,6 +708,9 @@ cp -r "$SCRIPT_DIR/bin/lib" "$ANVI_DIR/bin/"
   mkdir -p "$ANVI_DIR/scripts"
   cp "$SCRIPT_DIR/scripts/"*.sh "$ANVI_DIR/scripts/" 2>/dev/null || true
   cp "$SCRIPT_DIR/scripts/"*.js "$ANVI_DIR/scripts/" 2>/dev/null || true
+  # The registrar too (#836): the session-start banner loads it to compare this list with what the
+  # machine registers. The .js glob above predates any .cjs here, so it was never shipped.
+  cp "$SCRIPT_DIR/scripts/"*.cjs "$ANVI_DIR/scripts/" 2>/dev/null || true
   chmod +x "$ANVI_DIR/scripts/"*.sh 2>/dev/null || true
 }
 

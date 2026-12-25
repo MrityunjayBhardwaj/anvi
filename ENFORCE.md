@@ -593,6 +593,18 @@ Instances for why, and for the condition that must be met before it is re-added.
 (GSD, for one) register their own hooks in the same file; the registrar does not wire them,
 so they are not listed here.
 
+**Whether this machine registers them is said every session (#836).** A row added to
+`REGISTRATIONS` reaches a machine only when the installer runs again. On a dev install nothing
+else says so — the hooks are links into the checkout, so a merge updates their code and
+`VERSION` alike — and `structure-bash-hook.js` went unregistered on the owner's machine from
+2026-11-20, when it was added, to 2026-12-23: the last install had run on 11-16. The session-start
+banner now says `🪝 HOOKS: N of M registrations present (… in user settings, … in admin settings)`,
+naming any row MISSING (exactly what `register-hooks.cjs` would add) and any user registration whose
+file is gone, with the remedy (`./install.sh --sync`). Settings that cannot be parsed are NOT
+CHECKED. It is silent only where the user settings hold no anvi hook at all — no harness ran the
+banner then. Rows the registrar does not list, like the absent-warrant check above, are not its to
+name.
+
 **The order within a line means nothing at runtime.** Every hook that matches a tool call
 runs concurrently — those in one group and those in different groups alike. Observed on
 Claude Code 2.1.291 (#620): two hooks on one event, one sleeping 2 s, started within the
