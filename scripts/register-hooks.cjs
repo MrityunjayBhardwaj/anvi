@@ -344,6 +344,34 @@ function dropManaged(settings, files) {
   return removed;
 }
 
+// ── what this machine registers, against this list (#836) ─────────────────────────────────
+// A hook added to REGISTRATIONS reaches a machine only when this script runs again. On a dev
+// install nothing says so: the hook files are links into the checkout, so a merge updates every
+// hook's code and VERSION at once, and a hook that is new since the last install is neither linked
+// nor registered — the after-shell check went unregistered from 11-20 to 12-23 that way. This says,
+// for every row: registered by the user settings, run by admin settings, or MISSING — and, for a
+// user registration, whether the file it runs is there. MISSING is exactly what registerAll would
+// add (same group lookup, same filename match); a test holds the two equal. Pure: settings and
+// the managed set come in, nothing is read or written.
+function registrationGaps(settings, managed = new Set(), { exists = f => fs.existsSync(f), hooksDir = HOOKS_DIR } = {}) {
+  const hooks = settings && settings.hooks && typeof settings.hooks === 'object' && !Array.isArray(settings.hooks) ? settings.hooks : {};
+  const missing = [], dangling = new Set();
+  let viaUser = 0, viaAdmin = 0;
+  for (const [event, matcher, file] of REGISTRATIONS) {
+    if (managed.has(file)) { viaAdmin++; continue; }
+    const list = Array.isArray(hooks[event]) ? hooks[event] : [];
+    const entry = list.filter(g => g && normMatcher(g.matcher) === normMatcher(matcher) && Array.isArray(g.hooks))
+      .flatMap(g => g.hooks).find(h => typeof (h && h.command) === 'string' && h.command.includes(file));
+    if (!entry) { missing.push(`${file} (${event}${matcher ? ' ' + matcher : ''})`); continue; }
+    viaUser++;
+    // Only a command that runs the file from the hooks directory is checked for the file: one that
+    // runs it from elsewhere was written by hand, and where it points is not this script's to know.
+    const p = path.join(hooksDir, file);
+    if (entry.command.includes(p) && !exists(p)) dangling.add(file);
+  }
+  return { rows: REGISTRATIONS.length, viaUser, viaAdmin, missing, dangling: [...dangling] };
+}
+
 // Every shipped hook registered, except those admin settings run, whose user entries are dropped.
 function registerAll(settings, managed = new Set()) {
   let added = 0;
@@ -427,7 +455,8 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
-  REGISTRATIONS, REMOVED, ensureHook, managedFiles, dropManaged, registerAll, normMatcher, commandRefsFile,
+  REGISTRATIONS, REMOVED, ensureHook, managedFiles, dropManaged, registerAll, registrationGaps, normMatcher, commandRefsFile,
+  load, SETTINGS,
   pruneRegistrations, pruneOrphanFiles,
   matcherTools, matcherSupersedes, pruneSupersededMatchers,
 };

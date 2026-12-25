@@ -258,6 +258,36 @@ function guardText() {
   return `🔒 GUARD: installed copy ${v.commit.slice(0, 12)} (${String(v.installed).slice(0, 10)})${note} · ${node}`;
 }
 
+// Which of the registrar's hooks this machine actually registers (#836). A hook added to the list
+// reaches a machine only when the installer runs again, and on a dev install a merge changes
+// nothing else that would say so — the after-shell check went unregistered for a month. Said in
+// every session, the count included when nothing is missing, so a clean line reads as checked.
+// Silent only where no anvi hook is in the user settings at all: then no harness ran this hook,
+// since this hook is one of them, and it was run by hand (as every banner test does).
+function registrarScript() {
+  for (const c of [path.join(__dirname, '..', 'scripts', 'register-hooks.cjs'),
+                   path.join(os.homedir(), '.claude', 'anvi', 'scripts', 'register-hooks.cjs')])
+    if (fs.existsSync(c)) return c;
+  return null;
+}
+function hooksText() {
+  const script = registrarScript();
+  if (!script) return '🪝 HOOKS: NOT CHECKED — register-hooks.cjs not found beside this hook or in ~/.claude/anvi/scripts';
+  let RH, settings;
+  try { RH = require(script); } catch (e) { return `🪝 HOOKS: NOT CHECKED — the registrar could not load (${e.message})`; }
+  try { settings = RH.load(); } catch (e) { return `🪝 HOOKS: NOT CHECKED — ${RH.SETTINGS} could not be parsed (${e.message})`; }
+  let managed;
+  try { managed = RH.managedFiles(); } catch (e) { return `🪝 HOOKS: NOT CHECKED — admin settings could not be read (${e.message})`; }
+  const g = RH.registrationGaps(settings, managed.files);
+  if (g.viaUser === 0) return '';
+  const present = g.viaUser + g.viaAdmin;
+  let t = `🪝 HOOKS: ${present} of ${g.rows} registrations present (${g.viaUser} in user settings, ${g.viaAdmin} in admin settings)`;
+  if (g.missing.length) t += ` — MISSING ${g.missing.length}: ${g.missing.join(', ')}`;
+  if (g.dangling.length) t += ` — REGISTERED WITH NO FILE ${g.dangling.length}: ${g.dangling.join(', ')}`;
+  if (g.missing.length || g.dangling.length) t += ' — re-run the installer (./install.sh --sync in a dev checkout)';
+  return t;
+}
+
 function driftStartText(session, cwd) {
   if (!driftMarks) return null;
   const got = driftMarks.readMark(session);
@@ -307,7 +337,7 @@ process.stdin.on('end', () => {
     // Before any exit below — see checkpointFailureText. The health series is
     // machine-wide for the same reason, so it is read here too (anvi #516, #522).
     const failing = checkpointFailureText();
-    const health = [healthSnapshotText(), guardText()].filter(Boolean).join(' | ');
+    const health = [healthSnapshotText(), guardText(), hooksText()].filter(Boolean).join(' | ');
 
     // Find .anvi/ directory — shared resolver spans both layouts
     const anvi = resolveDirForRead(cwd, '.anvi');
