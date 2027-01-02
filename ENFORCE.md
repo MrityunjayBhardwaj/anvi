@@ -1426,6 +1426,10 @@ loosened until it stops firing guards nothing.
 - **The design is a component graph, checked as a reflexion model (#554).** It names
   `components` (each a set of `dirs` and `files`; a file entry beats a directory, the
   longest directory wins) and the `allowed` edges between them as `[from, to]` pairs.
+  Its `root` is a folder inside the package written as a plain path (`src`); left out, the
+  whole package is the corpus, less its `excludes` and anything under `node_modules`. A root of
+  `.`, or one starting `./`, `../` or `/`, is NOT MEASURED by name (#844): every reader joins the
+  root to a path as a prefix, so `.` once dropped every edge under a message blaming the parser.
   An import between two components is a **convergence** when its pair is declared and a
   **divergence** when not; only a NEW divergence is refused. A declared pair nothing
   uses is an **absence**, reported by the CLI and never refused. The report groups
