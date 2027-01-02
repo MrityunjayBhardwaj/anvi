@@ -358,8 +358,9 @@ console.log('\nTHE COMMAND — exit status and what it prints:');
   // witnessed where its marker is read, in test/structure-shadow.test.js ("A GO").
   // --proposed is the eleventh: it only reports and refuses --write-baseline beside it, so it is
   // witnessed in "A PROPOSED DESIGN" below. --due-days (the twelfth) rides on the write above, and
-  // what it writes is witnessed in test/structure-baseline-owed.test.js.
-  ok(FLAGS.length === 12 && known.status === 0 && !/NOT MEASURED/.test(known.stdout),
+  // what it writes is witnessed in test/structure-baseline-owed.test.js. --json (the thirteenth) is
+  // refused beside --write-baseline, so what it writes is witnessed in test/report-json.test.js.
+  ok(FLAGS.length === 13 && known.status === 0 && !/NOT MEASURED/.test(known.stdout),
      `the ${FLAGS.length} known flags all still parse — the check refuses the unknown, not everything (got ${known.status})`);
 
   const out = path.join(DIR, 'written.json');
