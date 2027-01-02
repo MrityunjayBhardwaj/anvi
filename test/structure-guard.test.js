@@ -167,6 +167,33 @@ console.log('\nTHE DESIGN ITSELF — one that cannot be judged against is NOT ME
       /form a cycle \(a -> b, b -> c, c -> a\).*invert.*extract.*merge/],
   ];
   for (const [what, d, re] of cases) ok(re.test(G.designProblem(d) || ''), `refused: ${what} (${G.designProblem(d)})`);
+  // A root is joined to package-relative paths as a plain prefix, so "." dropped every edge under a
+  // reason that blamed the parser (#844). Refused by name; the roots every reader already handles pass.
+  for (const root of ['.', './', './src', '../src', '/abs/src', 'src/../lib', 7])
+    ok(/"root" is .*leave "root" out/.test(G.designProblem({ ...ok_, root }) || ''), `refused: root ${JSON.stringify(root)}`);
+  for (const root of ['src', 'src/', 'packages/editor/src', '', undefined])
+    ok(G.designProblem({ ...ok_, root }) === null, `accepted: root ${JSON.stringify(root)}`);
+}
+
+console.log('\nNO ROOT — the analyser\'s corpus leaves out what the package graph leaves out (#844):');
+{
+  // Under root "src" a package module or an unresolved name never starts with "src/"; with no root
+  // both counted as modules, and the agreement check disagreed on them alone.
+  const raw = cruise({ 'a.ts': ['b.ts'], 'b.ts': [] });
+  raw.modules[0].dependencies.push(
+    { module: 'hono', resolved: 'node_modules/hono/dist/index.js', coreModule: false, couldNotResolve: false,
+      dependencyTypes: ['npm'], followable: false, exoticallyRequired: false, dynamic: false, circular: false, valid: true },
+    { module: 'hono/bun', resolved: 'hono/bun', coreModule: false, couldNotResolve: true,
+      dependencyTypes: ['unknown'], followable: false, exoticallyRequired: false, dynamic: false, circular: false, valid: true });
+  raw.modules.push({ source: 'node_modules/hono/dist/index.js', dependencies: [], dependents: ['a.ts'], orphan: false, valid: true },
+                   { source: 'hono/bun', couldNotResolve: true, dependencies: [], dependents: ['a.ts'], orphan: false, valid: true });
+  const rootless = { components: { all: { dirs: [], files: ['a.ts', 'b.ts'] } }, allowed: [] };
+  const g = G.loadGraph(raw, rootless);
+  ok(g.modules.size === 2 && g.modules.has('a.ts') && g.modules.has('b.ts'),
+     `a rootless design's corpus is its own files only (got ${[...g.modules].join(', ')})`);
+  ok(g.edges.length === 1, `its one internal edge stays (got ${g.edges.length})`);
+  ok([...(g.externals.get('a.ts') || [])].sort().join(',') === 'hono',
+     `and the packages it imports are still recorded, as packages (got ${[...(g.externals.get('a.ts') || [])].join(',')})`);
 }
 
 console.log('\nNO IMPLIED RULE — a direct import of something also reachable another way is not refused (#542):');

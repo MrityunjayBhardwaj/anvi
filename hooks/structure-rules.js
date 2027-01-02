@@ -205,6 +205,12 @@ function designProblem(design) {
   if (Array.isArray(d.layers))
     return 'the design is in the retired layer format (#554) — a design now names "components" and the "allowed" edges between them';
   if (!isObject(d.components) || !Object.keys(d.components).length) return 'the design declares no components';
+  // Every reader joins the root to a package-relative path as a plain prefix, so a root of "." or
+  // "./src" names paths no producer writes ("./server/app.ts" against "server/app.ts"), and every
+  // edge drops out under a reason that blames the parser (#844).
+  if (d.root !== undefined && (typeof d.root !== 'string' || /^\.\.?(\/|$)|^\//.test(d.root) || d.root.split('/').includes('..')))
+    return `"root" is ${JSON.stringify(d.root)} — a root is a folder inside the package, written without a leading "./" ` +
+      '(for example "src"); leave "root" out to judge the whole package';
   if (d.typeOnlyImports !== undefined && !TYPE_ONLY_MODES.includes(d.typeOnlyImports))
     return `"typeOnlyImports" is ${JSON.stringify(d.typeOnlyImports)} — it is "count" (judge imports that only name types) or "ignore"`;
   const names = new Set(Object.keys(d.components));
@@ -641,10 +647,14 @@ function packageOf(spec) {
 function loadGraph(cruise, design) {
   const root = design.root ? design.root.replace(/\/+$/, '') + '/' : '';
   const excludes = design.excludes || [];
-  const inCorpus = s => typeof s === 'string' && s.startsWith(root) && !excludes.some(e => s.includes(e));
+  // What the package graph leaves out, left out here too (#844): a module under node_modules, or a
+  // name the analyser could not resolve (`hono/bun`). Under a root such as `src` neither starts with
+  // the root, so they fell out by accident; with no root they counted as modules of the corpus.
+  const inCorpus = s => typeof s === 'string' && s.startsWith(root) && !s.split('/').includes('node_modules') &&
+    !excludes.some(e => s.includes(e));
 
   const listed = Array.isArray(cruise && cruise.modules) ? cruise.modules : [];
-  const modules = new Set(listed.filter(m => !m.coreModule && inCorpus(m.source)).map(m => m.source));
+  const modules = new Set(listed.filter(m => !m.coreModule && !m.couldNotResolve && inCorpus(m.source)).map(m => m.source));
   const counting = countsTypeOnly(design);
   const adj = new Map([...modules].map(s => [s, new Set()]));
   const runtime = new Map([...modules].map(s => [s, new Set()]));   // the edges that survive compilation
