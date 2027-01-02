@@ -73,7 +73,12 @@
 //                                              CLAUDE_CODE_SESSION_ID; the edit hook reads it (hooks/plan-placement.js)
 //   A design carrying "scratch": "<why>" holds rows that are NOT rulings; every line printed says so.
 //   Signature vectors are built in scripts/signature-vectors.js from this index; see its header.
-//     [--json <out.json>]                      the whole index, with a `ledgerFacts` section (below)
+//     [--json <out.json>]                      the whole index, with a `ledgerFacts` section (below). It goes
+//                                              with --plan, --owners and --placement too (#841): each writes its
+//                                              section, beside `status` and an instrument that names the guard's
+//                                              own commit (scripts/report-json.js). A run that stops NOT MEASURED
+//                                              writes a file saying so, and why — never nothing, which would
+//                                              leave an earlier run's answer in place
 //
 // LEDGER FACTS (#710, ledger v1). With --json the index always writes `ledgerFacts`, the facts
 // scripts/ownership-ledger.js --index proposes state, registry, door and syntax rows from:
@@ -108,6 +113,7 @@ const PS = require('./project-settings.js');
 const SV = require('./signature-vectors.js');
 const PL = require('./place.js');
 const PP = require('../hooks/plan-placement.js');
+const RJ = require('./report-json.js');
 
 const MUTATORS = new Set(['set', 'delete', 'add', 'clear', 'push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin']);
 const CONTAINERS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Array']);
@@ -916,15 +922,17 @@ function planReport({ print, ix, sig, design, settings, planText, file, json, we
   print(`  candidates: ${gate.open ? `the proposer meets its floor (leave-one-out ${gate.line}); each row's touched resources are placed, as a reading` : PL.describe(PL.held(gate))}`);
   print(`  the check took ${ms} ms after the index was built`);
   // The plan in force for the session (#649): the edit hook reads which plan, and the gate, from here.
+  let inForce = { status: 'not recorded', why: 'no session (pass --session, or run inside a Claude Code session)' };
   if (!session) print('  plan in force: NOT RECORDED — no session (pass --session, or run inside a Claude Code session); the edit hook will not read this plan');
   else {
     try {
       const at = PP.recordPlan(require('../hooks/structure-guard-hook.js').STATE_DIR, session, { version: 1, session, plan: path.resolve(file), package: fs.realpathSync(pkgDir),
         designId: R.designId(design), checkedAt: new Date().toISOString(), status: res.status, verdicts: PP.verdictCounts(res), gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict, line: gate.line } });
       print(`  plan in force: recorded for session ${session} (${at}); an edit adding an export no row places is told, never refused`);
-    } catch (e) { print(`  plan in force: NOT RECORDED — ${e.message}`); }
+      inForce = { status: 'recorded', session, file: at };
+    } catch (e) { print(`  plan in force: NOT RECORDED — ${e.message}`); inForce = { status: 'not recorded', why: e.message }; }
   }
-  json.plan = { file, status: res.status, problem: res.problem || null, gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict }, ms,
+  json.plan = { file, status: res.status, problem: res.problem || null, inForce, gate: { open: gate.open, k: gate.k, n: gate.n, verdict: gate.verdict }, ms,
     rows: res.rows.map(r => ({ line: r.line, job: r.job, verdict: r.verdict, home: r.home, homeComponent: r.homeComponent, touches: r.touches, status: r.status, refusals: r.refusals, notChecked: r.notChecked, ledger: r.ledger })) };
   return res.status === 'CONFIRMED' ? 0 : res.status === 'REFUSED' ? 1 : 3;
 }
@@ -978,7 +986,13 @@ function main(argv) {
   // A design that says it is SCRATCH (its jobs are not rulings) has every report line say so.
   let mark = '';
   const print = s => console.log(mark + s);
-  const stop = why => { print(`ownership-index: NOT MEASURED — ${why}`); return 2; };
+  // The --json target is read before any argument is judged, so a refused run still replaces it (#841).
+  const jsonOut = RJ.jsonTarget(argv);
+  const stop = why => {
+    print(`ownership-index: NOT MEASURED — ${why}`);
+    if (jsonOut) print(`  index written: ${RJ.writeReport(jsonOut, RJ.notMeasured('ownership-index.js', why, { design: args.design ? path.resolve(args.design) : null, package: args.package ? path.resolve(args.package) : null }))} (not measured)`);
+    return 2;
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--') || !FLAGS.has(a.slice(2))) return stop(`unknown argument ${JSON.stringify(a)}`);
@@ -997,10 +1011,10 @@ function main(argv) {
       if (Number.isNaN(d.getTime())) return stop(`--since ${JSON.stringify(args.since)} is not a time (an ISO date, e.g. 2026-12-01)`);
       since = d.toISOString();
     }
-    const json = {};
+    const json = { version: RJ.VERSION, tool: 'ownership-index.js', status: 'measured', exit: 0, instrument: { guard: RJ.guardIdentity(), date: new Date().toISOString(), package: path.resolve(args.package) } };
     const r = placementReport({ print, pkgDir: path.resolve(args.package), stateDir: args['state-dir'] ? path.resolve(args['state-dir']) : require('../hooks/structure-guard-hook.js').STATE_DIR, since, json });
     if (r.notMeasured) return stop(r.notMeasured);
-    if (args.json) fs.writeFileSync(args.json, JSON.stringify(json, null, 1) + '\n');
+    if (args.json) print(`  index written: ${RJ.writeReport(args.json, json)}`);
     return 0;
   }
   if (!args.design || !args.package) return stop('usage: --design <design.json> --package <dir> [queries]');
@@ -1082,7 +1096,7 @@ function main(argv) {
   // mappingId: the id of the file → component mapping alone, so a reader of ledgerFacts can refuse
   // an index whose component names came from a different mapping than its own design's.
   let planExit = 0;
-  const json = { instrument: { typescript: T.ts.version, designId: R.designId(design), mappingId: mappingId(design), pkgDir, buildMs }, load: [], state: [], define: [], callers: [], findings: [] };
+  const json = { version: RJ.VERSION, tool: 'ownership-index.js', status: 'measured', exit: null, instrument: { guard: RJ.guardIdentity(), date: new Date().toISOString(), designFile: path.resolve(args.design), typescript: T.ts.version, designId: R.designId(design), mappingId: mappingId(design), pkgDir, buildMs }, load: [], state: [], define: [], callers: [], findings: [] };
 
   for (const q of args.load) {
     const [pkg, membersRaw] = q.split('#');
@@ -1340,7 +1354,8 @@ function main(argv) {
     const lf = json.ledgerFacts;
     print(`  ledger facts: ${lf.states.length} module states · ${lf.exports.length} exports referenced from another file (declared there; ${lf.reexports} re-exports counted apart` +
       `${lf.couldNotLook ? `, ${lf.couldNotLook} files COULD NOT LOOK` : ''}) · ${Object.keys(lf.packages).length} packages with member uses · ${lf.syntax.length} syntax queries`);
-    fs.writeFileSync(args.json, JSON.stringify(json, null, 1) + '\n'); print(`  index written: ${args.json}`);
+    json.exit = planExit;
+    RJ.writeReport(args.json, json); print(`  index written: ${args.json}`);
   }
   return planExit;
 }

@@ -28,6 +28,17 @@
 //   node scripts/structure-guard.js --package <registered dir> --allow-check-edit <repo-relative file>
 //   node scripts/structure-guard.js --design <design.json> --proposed <design.json>
 //        (--graph <depcruise.json> | --package <dir>) [--baseline <baseline.json>] [--ref <git ref>]
+//   Either report also takes [--json <out.json>] (below).
+//
+// THE REPORT AS A FILE (#841). `--json <out.json>` writes what the report and `--proposed` print as
+// data, for a reader that must not parse the text: which guard answered (scripts/report-json.js),
+// the design id, baseline and package it judged, every finding with its rule, key, state (new, new
+// on a row not yet ruled, held, fixed, not judged), component, and the owner and due date the
+// baseline records for it, and each rule's status — a rule that could not look says so, it is
+// never left out. Every NOT MEASURED exit, a crash included, writes a file that says
+// "not-measured" and why, so a reader never takes an earlier run's file for this one's. The text
+// and the exit codes are unchanged. It is refused beside --write-baseline, --arm, the agreement
+// check and --allow-check-edit: those write or arm, and this file reports a judgement only.
 //
 // A PROPOSED DESIGN IS REVIEWED ON WHAT IT RECLASSIFIES (#536). A design change moves edges in
 // BOTH directions — some violations stop being violations, some obeying edges become new ones —
@@ -71,6 +82,11 @@ if (require.main === module) {
     const said = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
     console.log(`structure-guard: NOT MEASURED — the guard crashed, so it gave no verdict: ${said.split('\n')[0]}`);
     console.error(e instanceof Error ? e.stack : said);
+    // A crash still replaces the --json file (#841): an earlier run's answer must not stand for this one.
+    try {
+      const RJ = require('./report-json.js'), out = RJ.jsonTarget(process.argv.slice(2));
+      if (out) RJ.writeReport(out, RJ.notMeasured('structure-guard.js', `the guard crashed, so it gave no verdict: ${said.split('\n')[0]}`));
+    } catch { /* the text above already says it; nothing more can be written */ }
     process.exitCode = 2;
   });
 }
@@ -92,6 +108,7 @@ function loadFromCandidates(name) {
 }
 const R = loadFromCandidates('structure-rules.js');
 const LOCK = loadFromCandidates('structure-lock.js');
+const RJ = require('./report-json.js');
 const { keyOwner, recordGrandfathered, dueReport, RULES, loadGraph, notMeasured, judge, ratchet, planBaseline, edgeKey, shellWord, baselineCommand, designCheck, designProblem, designVersions, designId, componentOf, retiredSections, byPair } = R;
 
 function readJson(file, what) {
@@ -172,7 +189,7 @@ function arm(entry) {
 // note, a CI step — runs with an argument that does nothing and still exits 0, which reads as
 // "measured, nothing new" (#511). A typo lands the same way: `--baselien b.json` would run with
 // no baseline at all and judge every grandfathered violation as new.
-const FLAGS = new Set(['design', 'graph', 'package', 'extractor', 'baseline', 'write-baseline', 'allow-growth', 'arm', 'ref', 'allow-check-edit', 'proposed', 'due-days']);
+const FLAGS = new Set(['design', 'graph', 'package', 'extractor', 'baseline', 'write-baseline', 'allow-growth', 'arm', 'ref', 'allow-check-edit', 'proposed', 'due-days', 'json']);
 const REMOVED = { before: 'the new-module report was removed (#509): it flagged 85% of new files' };
 
 function git(cwd, ...a) {
@@ -274,7 +291,7 @@ function reclassify(a, b) {
 }
 
 function printReclassification(r, ctx, print) {
-  const { idA, idB, baseline, frame, proposed, graphA, graphB } = ctx;
+  const { idA, idB, baseline, frame, proposed, graphA, graphB, out } = ctx;
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   print(`structure-guard: RECLASSIFICATION — design in force ${idA} → proposed ${idB}. Nothing is written and nothing is armed: ` +
         'a design change is reviewed on this, not on the diff of the design file.');
@@ -317,9 +334,11 @@ function printReclassification(r, ctx, print) {
         (idle.length ? ` — ${idle.length} of them not idle under the design in force: ${idle.join(', ')}` : ''));
   // What re-measuring the baseline under the proposal would then meet — said here so the review
   // of the design and the size of the re-baseline are read together.
+  let against = { status: baseline ? 'measured under another design, not consulted' : 'no baseline given' };
   if (held) {
     const now = new Set(r.B.divergence.found.map(f => f.key));
     const fresh = [...now].filter(k => !held.has(k)).length, gone = [...held].filter(k => !now.has(k)).length;
+    against = { status: 'consulted', baselineDivergences: held.size, underProposed: now.size, held: now.size - fresh, new: fresh, noLongerOccur: gone };
     print(`  against the baseline in force (${held.size} divergence): under the proposed design ${now.size - fresh} of its ${now.size} are held, ` +
           `${fresh} would be NEW, and ${gone} baseline key${gone === 1 ? '' : 's'} would no longer occur`);
   }
@@ -327,6 +346,14 @@ function printReclassification(r, ctx, print) {
   print(`  the proposed design's own record: ` + (series.note ? `${series.note}.`
     : `${series.current.date || 'no date'} · ${series.current.reason}`));
   const total = r.stopped.length + r.became.length + r.moved.length + r.newlyUnmapped.length + r.newlyMapped.length + r.corpus.left.length + r.corpus.joined.length;
+  if (out) {
+    const under = (g, res) => ({ modules: g.modules.size, edges: g.edges.length, crossComponents: res.divergence.examined, notDeclared: res.divergence.found.length, outsideEveryComponent: res.divergence.unmapped.length });
+    out.divergence = { underInForce: under(graphA, r.A), underProposed: under(graphB, r.B),
+      stopBeing: r.stopped.map(x => ({ ...x, inBaseline: held ? held.has(x.key) : null, notExamined: /not examined/.test(x.now) })),
+      become: r.became, changePair: r.moved, newlyOutsideEveryComponent: r.newlyUnmapped, newlyMapped: r.newlyMapped,
+      leaveCorpus: r.corpus.left, joinCorpus: r.corpus.joined, idleDeclaredUnderProposed: r.B.divergence.absences, againstBaseline: against,
+      proposedRecord: series.note ? { status: 'none', note: series.note } : { status: 'recorded', date: series.current.date || null, reason: series.current.reason } };
+  }
   print(total === 0 ? '\n  NOTHING RECLASSIFIED — every edge stands under the proposed design exactly where it stands under the design in force.'
     : `\n  RECLASSIFIED — ${r.stopped.length} stop being violations · ${r.became.length} become violations · ${r.moved.length} change pair. ` +
       'Adopting the design is a person\'s decision: it changes the design id, so the baseline is then re-measured under it and the package re-armed.');
@@ -354,7 +381,7 @@ function printSymbolSide(results, symbols, design, print) {
 // door and reads findings under each design, by key. A proposal that adds rows is reviewed on what
 // those rows would find today — every one would be held by the re-measured baseline, and only a
 // RULED row refuses anything after that.
-function printLedgerReclassification(a, b, print) {
+function printLedgerReclassification(a, b, print, out) {
   const LEDGER = ['owner', 'entrance', 'door', 'reads'];
   const A = judge(a.graph, a.design, a.symbols), B = judge(b.graph, b.design, b.symbols);
   print('\n  THE LEDGER\'S RULES — findings under each design (a finding on a row not yet ruled is reported, never refused):');
@@ -366,6 +393,11 @@ function printLedgerReclassification(a, b, print) {
     const added = [...kb.values()].filter(f => !ka.has(f.key)), gone = [...ka].filter(k => !kb.has(k));
     moved += added.length + gone.length;
     print(`    ${rule.padEnd(9)}: in force ${say(A[rule])} · proposed ${say(B[rule])} · ${added.length} become findings, ${gone.length} stop`);
+    if (out) {
+      const side = res => res.notMeasured ? { status: 'not-measured', why: res.notMeasured } : { status: 'measured', examined: res.examined, found: res.found.length, onUnruledRow: res.found.filter(f => f.ruled === false).length };
+      (out.ledger = out.ledger || {})[rule] = { inForce: side(A[rule]), proposed: side(B[rule]),
+        become: added.map(f => ({ key: f.key, row: f.row === undefined ? null : f.row, ruled: f.ruled !== false, detail: f.detail === undefined ? null : f.detail })), stop: gone };
+    }
     for (const f of added) print(`        + ${f.key}   (${f.detail})`);
     for (const k of gone) print(`        - ${k}`);
   }
@@ -425,8 +457,21 @@ function main(argv) {
   }
   if (stray.length) unknown.push(`${stray.join(' ')}: not flags — this command takes no plain arguments`);
   const print = s => console.log(s);
-  const stop = why => { print(`structure-guard: NOT MEASURED — ${why}`); return 2; };
+  // The --json target is read before any argument is judged, so a refused run still replaces it.
+  const jsonOut = RJ.jsonTarget(argv);
+  const said = why => {
+    if (!jsonOut) return;
+    const at = f => f ? path.resolve(f) : null;
+    const w = RJ.writeReport(jsonOut, RJ.notMeasured('structure-guard.js', why, { design: at(args.design), proposed: at(args.proposed), baseline: at(args.baseline), package: at(args.package), graph: at(args.graph) }));
+    print(`  report written: ${w} (not measured)`);
+  };
+  const stop = why => { print(`structure-guard: NOT MEASURED — ${why}`); said(why); return 2; };
   if (unknown.length) return stop(`unrecognised argument${unknown.length > 1 ? 's' : ''} — ${unknown.join(' · ')}`);
+  if (args.json !== undefined) {
+    const clash = ['write-baseline', 'arm', 'allow-check-edit'].filter(k => args[k] !== undefined);
+    if (args.graph && args.package && args.proposed === undefined) clash.push('the agreement check (--graph with --package)');
+    if (clash.length) return stop(`--json writes the report or --proposed as data; it does not go with ${clash.map(k => k.startsWith('the') ? k : '--' + k).join(', ')}`);
+  }
   if (args['allow-check-edit'] !== undefined) return allowCheckEdit(args, print, stop);
   if (!args.design || (!args.graph && !args.package))
     return stop('usage: --design <design.json> and --graph <depcruise.json> and/or --package <dir>');
@@ -577,9 +622,16 @@ function main(argv) {
     if (built) print(built.at
       ? `structure-guard: measured ${built.at.ref} at ${built.at.sha.slice(0, 8)} (${built.at.date}) through git archive — not the working tree (ref chosen by ${built.at.why})`
       : `structure-guard: measured ${built.pkgDir} as it is on disk — it is not inside a git checkout, so there is no branch to measure instead`);
+    const out = {};
     const code = printReclassification(reclassify({ graph, design }, { graph: graphB, design: proposed }),
-      { idA: frame.id, idB: designId(proposed), baseline, frame, proposed, graphA: graph, graphB }, print);
-    return printLedgerReclassification({ graph, design, symbols: built && built.symbols }, { graph: graphB, design: proposed, symbols: built && built.symbolsProposed }, print) || code;
+      { idA: frame.id, idB: designId(proposed), baseline, frame, proposed, graphA: graph, graphB, out }, print);
+    const exit = printLedgerReclassification({ graph, design, symbols: built && built.symbols }, { graph: graphB, design: proposed, symbols: built && built.symbolsProposed }, print, out) || code;
+    if (jsonOut) {
+      const w = RJ.writeReport(jsonOut, { version: RJ.VERSION, tool: 'structure-guard.js', mode: 'proposed', status: exit ? 'reclassified' : 'unchanged', exit,
+        instrument: { ...instrumentOf({ args, frame, baseline, built, graph }), proposed: { file: path.resolve(args.proposed), id: designId(proposed) } }, ...out });
+      print(`  report written: ${w}`);
+    }
+    return exit;
   }
 
   // A baseline measured under another design is not judged: its keys belong to another frame,
@@ -587,6 +639,7 @@ function main(argv) {
   // write is the remedy, so it proceeds (and says the design changed); a verdict does not.
   if (frame.mismatch && !args['write-baseline']) {
     print(`structure-guard: NOT MEASURED — ${frame.mismatch}. No verdict is given across two designs.`);
+    said(`${frame.mismatch}. No verdict is given across two designs.`);
     print('  Re-baselining under the design in force is a person\'s decision — the baseline is a reviewed file. ' +
           'Growth under the new design is listed and refused unless --allow-growth is added:');
     print('    ' + regenerate(false));
@@ -762,7 +815,73 @@ function main(argv) {
     return 0;
   }
 
-  return fresh.length ? 1 : 0;
+  const exit = fresh.length ? 1 : 0;
+  if (jsonOut) {
+    const w = RJ.writeReport(jsonOut, reportOf({ args, frame, baseline, built, graph, results, ledger, owed, design, exit }));
+    print(`  report written: ${w}`);
+  }
+  return exit;
+}
+
+// ── the report as data (#841) ─────────────────────────────────────────────────────────────
+// What the run judged: the guard's own commit, the design, the baseline and how it stands to the
+// design, the source and the ref it was read at, and what was examined.
+function instrumentOf({ args, frame, baseline, built, graph }) {
+  return {
+    guard: RJ.guardIdentity(), date: new Date().toISOString(),
+    design: { file: path.resolve(args.design), id: frame.id },
+    baseline: !args.baseline ? { status: 'none given' } : { status: frame.mismatch ? 'another design' : frame.unstamped ? 'names no design' : 'design in force',
+      file: path.resolve(args.baseline), designId: typeof baseline.designId === 'string' ? baseline.designId : null },
+    source: built ? { package: built.pkgDir, extractor: built.extractor,
+      measured: built.at ? { ref: built.at.ref, sha: built.at.sha, date: built.at.date, chosenBy: built.at.why } : 'as it is on disk' }
+      : { graph: path.resolve(args.graph) },
+    examined: { modules: graph.modules.size, edges: graph.edges.length, relativeImports: graph.relative, unresolved: graph.unresolved,
+      typeOnlyImports: graph.typeOnlyImports === 'count' ? 'counted' : 'not counted', typeOnlyEdges: graph.typeOnlyImports === 'count' ? graph.typeOnly.size : null },
+  };
+}
+
+function reportOf({ args, frame, baseline, built, graph, results, ledger, owed, design, exit }) {
+  const componentOfKey = keyOwner(design, graph.root);
+  const owedOf = (rule, key) => {
+    const o = baseline && baseline.owed && baseline.owed[rule] && baseline.owed[rule][key];
+    return o && typeof o === 'object' ? { owner: typeof o.owner === 'string' && o.owner ? o.owner : null, due: o.due === undefined ? null : o.due } : { owner: null, due: null };
+  };
+  const rules = {}, findings = [];
+  for (const rule of RULES) {
+    const r = ledger[rule];
+    const status = r.notMeasured ? 'not-measured' : r.unbaselined ? 'not-judged' : 'measured';
+    rules[rule] = { status, why: r.notMeasured || r.unbaselined || null, examined: status === 'not-measured' ? null : results[rule].examined,
+      found: status === 'not-measured' ? null : r.total, held: r.grandfathered, new: r.fresh.length, newOnUnruledRow: (r.proposed || []).length,
+      fixed: r.fixed.length, heldNotSeenThisRun: r.unjudged || 0 };
+    if (status === 'not-measured') continue;
+    const fresh = new Set(r.fresh.map(f => f.key)), unruled = new Set((r.proposed || []).map(f => f.key));
+    for (const f of results[rule].found) {
+      const state = status === 'not-judged' ? 'not-judged' : fresh.has(f.key) ? 'new' : unruled.has(f.key) ? 'new on a row not yet ruled' : 'held';
+      findings.push({ rule, key: f.key, state, component: componentOfKey(f.key), ...owedOf(rule, f.key), row: f.row === undefined ? null : f.row, detail: f.detail === undefined ? null : f.detail });
+    }
+    for (const key of r.fixed) findings.push({ rule, key, state: 'fixed', component: componentOfKey(key), ...owedOf(rule, key), row: null, detail: null });
+  }
+  const own = results.owner;
+  const rows = design.resources && typeof design.resources === 'object' ? Object.keys(design.resources).length : 0;
+  const symbolRows = rows && Object.values(design.resources).some(r => r && (r.kind === 'door' || Array.isArray(r.fields)));
+  const sy = built && built.symbols;
+  const fresh = new Set(ledger.divergence.fresh.map(f => f.key));
+  return {
+    version: RJ.VERSION, tool: 'structure-guard.js', mode: 'report', status: exit ? 'new' : 'clean', exit,
+    instrument: instrumentOf({ args, frame, baseline, built, graph }),
+    rules, findings,
+    due: !baseline ? { status: 'no baseline' } : !owed.recorded ? { status: 'not recorded', total: owed.total }
+      : { status: 'recorded', total: owed.total, pastDue: owed.pastDue, within: owed.within, undated: owed.undated, badDate: owed.badDate, noOwner: owed.noOwner, fixedPastDue: owed.fixedPastDue },
+    ownership: !rows ? { status: 'no ledger' } : { status: 'measured', rows, judged: own.examined, framework: own.framework,
+      notInLedger: own.unlisted, heldElsewhere: own.elsewhere.length, outsideEveryComponent: own.unmapped.length,
+      typesOnly: own.typesOnly.length, couldNotTell: own.untold.map(u => ({ key: u.key, component: u.component, row: u.row })),
+      noOwnerYet: own.couldntTell.map(c => ({ package: c.package, touchers: c.touchers })), unverified: own.unverified,
+      globals: !(own.globals || []).length ? { status: 'no row names a global' } : (own.globalsUnread || []).length ? { status: 'not read', why: own.globalsUnread } : { status: 'measured', names: own.globals, readsJudged: own.globalReads } },
+    symbols: !symbolRows ? { status: 'no door or fields row' } : (!sy || sy.notMeasured) ? { status: 'not-measured', why: (sy && sy.notMeasured) || 'no source was read (a graph alone names no symbols; give --package)' }
+      : { status: 'measured', ms: sy.ms, couldNotTell: (sy.door && sy.door.couldNotTell) || [] },
+    divergence: { outsideEveryComponent: results.divergence.unmapped, absences: results.divergence.absences,
+      pairs: byPair(results.divergence.found).map(({ pair, count }) => ({ pair, count, new: results.divergence.found.filter(f => f.pair === pair && fresh.has(f.key)).length })) },
+  };
 }
 
 // Re-exported so the report's tests and the rules' tests import one surface.

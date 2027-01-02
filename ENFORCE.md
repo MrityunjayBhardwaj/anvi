@@ -2047,7 +2047,17 @@ loosened until it stops firing guards nothing.
   baseline's own are marked), edges that become violations (with where they stood), and edges that
   stay violations at another pair, plus modules that leave or join a component or the corpus. It
   writes nothing and arms nothing; a package in a git checkout is measured from the default
-  branch, as a baseline is. Exit 0 only when nothing is reclassified. **(3) The design as a
+  branch, as a baseline is. Exit 0 only when nothing is reclassified. **(2a) The same answers as a
+  file (#841).** The report and `--proposed` take `--json <out.json>`, and `ownership-index.js
+  --json` now goes with `--plan`, `--owners` and `--placement` too, so a screen can draw what the
+  hook tells an agent without parsing its sentences. Each file names the guard that answered (the
+  locked copy's `VERSION.json`, else the checkout's commit and whether its `hooks/` or `scripts/`
+  carry uncommitted changes), the design id, baseline and package it judged, and every finding with
+  its rule, key, state, component, owner and due date. A rule or section that could not look says
+  so by status, never by being absent, and every NOT MEASURED exit, a crash included, replaces the
+  file with one that says `not-measured` and why, so an earlier run's answer is never read as
+  today's. The text and the exit codes are unchanged (`scripts/report-json.js`,
+  `test/report-json.test.js`). **(3) The design as a
   series.** A design may carry `"versions": [{ "id", "date", "reason" }]`. It is commentary, no
   part of the id, so writing a reason invalidates no baseline. Both reports print the reason beside
   each id and say when the version in force has no entry: the design changed with no reason
